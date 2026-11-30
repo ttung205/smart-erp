@@ -34,6 +34,11 @@ log "Lấy .env và thẻ image từ SSM ($PREFIX)"
 umask 077
 retry 6 10 aws ssm get-parameter --region "$REGION" --name "$PREFIX/env-app" --with-decryption \
   --query Parameter.Value --output text > "$APP_DIR/.env.tmp"
+# Dựng bằng Terraform (infrastructure/terraform/aws): DNS của ALB nội bộ đổi mỗi lần dựng lại nên user data truyền giá trị mới
+if [ -n "${INTERNAL_LB_HOST:-}" ]; then
+  sed -i '/^INTERNAL_LB_HOST=/d' "$APP_DIR/.env.tmp"
+  echo "INTERNAL_LB_HOST=$INTERNAL_LB_HOST" >> "$APP_DIR/.env.tmp"
+fi
 mv "$APP_DIR/.env.tmp" "$APP_DIR/.env"
 chown ubuntu:ubuntu "$APP_DIR/.env"
 chmod 600 "$APP_DIR/.env"
