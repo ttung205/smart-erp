@@ -1,67 +1,6 @@
-# Dựng lại lớp cân bằng tải của Smart ERP trên AWS (hai ALB, 18 target group, listener, rule) đúng như đã chạy.
-# Mục đích: xóa ALB khi không dùng để không tốn tiền, cần thì `terraform apply` để có lại trong vài phút.
-#
-# KHÔNG nằm trong Terraform (giữ nguyên trên AWS, không tốn tiền): VPC, subnet, security group, ASG, launch template,
-# EC2, RDS, EFS, S3, SSM, IAM, chứng chỉ ACM. File này chỉ tham chiếu chúng qua biến.
-# Sau khi apply, trỏ lại CNAME erp.transportbooking.xyz sang output alb_dns_name (DNS ở pavietnam.vn, không quản lý ở đây).
-#
-# Cách dùng: xem README.md cùng thư mục.
-
-terraform {
-  required_version = ">= 1.6"
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = "~> 5.0"
-    }
-  }
-}
-
-provider "aws" {
-  region = var.region
-}
-
-variable "region" {
-  type    = string
-  default = "ap-southeast-1"
-}
-
-variable "vpc_id" {
-  type    = string
-  default = "vpc-0d5572659bc21e663"
-}
-
-variable "subnet_ids" {
-  description = "Hai subnet ở hai AZ cho cả hai ALB"
-  type        = list(string)
-  default     = ["subnet-0daded90e7fd87170", "subnet-0dc2597644133e822"]
-}
-
-variable "public_alb_sg_id" {
-  type    = string
-  default = "sg-0f50768e72274a9db"
-}
-
-variable "internal_alb_sg_id" {
-  type    = string
-  default = "sg-03efa6b89ff858711"
-}
-
-variable "certificate_arn" {
-  type    = string
-  default = "arn:aws:acm:ap-southeast-1:002530139989:certificate/c0d5bfff-2663-4a33-89a1-8f414207be58"
-}
-
-variable "asg_name" {
-  type    = string
-  default = "erp-app-asg"
-}
-
-variable "machine_a_instance_id" {
-  description = "Máy A (RabbitMQ, Mongo, chat, notification, Grafana): đăng ký tay vào mọi target group"
-  type        = string
-  default     = "i-0f3373bf8da54d26e"
-}
+# Lớp cân bằng tải: hai ALB (erp-alb công khai, erp-internal nội bộ), 18 target group, listener, rule, gắn máy.
+# Thông số (đường dẫn health check, thứ tự rule, cổng nội bộ 8001-8008) chép từ hệ thống đã chạy thật ngày 18/11/2026.
+# Sau khi apply phải trỏ lại CNAME erp.transportbooking.xyz sang output alb_dns_name (DNS ở pavietnam.vn).
 
 locals {
   # Target group công khai (cổng 80, qua Kong/nginx). interval/healthy là thông số đã chạy thật.
@@ -226,19 +165,18 @@ resource "aws_lb_listener" "internal" {
 }
 
 # ---------------------------------------------------------------- Gắn máy vào target group
-# Máy trong ASG: ASG tự đăng ký/hủy đăng ký máy theo thẻ target group.
-# (Cần aws_autoscaling_attachment cho từng TG; ASG và launch template không do file này quản lý.)
+# Máy trong ASG: ASG tự đăng ký/hủy đăng ký máy với từng target group qua aws_autoscaling_attachment.
 resource "aws_autoscaling_attachment" "public" {
   for_each = { for k, v in local.public_tgs : k => v if v.asg }
 
-  autoscaling_group_name = var.asg_name
+  autoscaling_group_name = aws_autoscaling_group.app.name
   lb_target_group_arn    = aws_lb_target_group.public[each.key].arn
 }
 
 resource "aws_autoscaling_attachment" "internal" {
   for_each = { for k, v in local.internal_tgs : k => v if v.asg }
 
-  autoscaling_group_name = var.asg_name
+  autoscaling_group_name = aws_autoscaling_group.app.name
   lb_target_group_arn    = aws_lb_target_group.internal[each.key].arn
 }
 
@@ -247,23 +185,12 @@ resource "aws_lb_target_group_attachment" "machine_a_public" {
   for_each = local.public_tgs
 
   target_group_arn = aws_lb_target_group.public[each.key].arn
-  target_id        = var.machine_a_instance_id
+  target_id        = aws_instance.a.id
 }
 
 resource "aws_lb_target_group_attachment" "machine_a_internal" {
   for_each = local.internal_tgs
 
   target_group_arn = aws_lb_target_group.internal[each.key].arn
-  target_id        = var.machine_a_instance_id
-}
-
-# ---------------------------------------------------------------- Đầu ra
-output "alb_dns_name" {
-  description = "Trỏ CNAME erp.transportbooking.xyz về giá trị này (ở pavietnam.vn)"
-  value       = aws_lb.public.dns_name
-}
-
-output "internal_alb_dns_name" {
-  description = "Đặt INTERNAL_LB_HOST=<giá trị này> trong .env của MỌI máy (và trong SSM /smart-erp/prod/env-app nếu có)"
-  value       = aws_lb.internal.dns_name
+  target_id        = aws_instance.a.id
 }

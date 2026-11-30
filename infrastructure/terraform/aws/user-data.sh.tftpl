@@ -1,0 +1,73 @@
+#!/bin/bash
+# User data do Terraform sinh (templatefile): chạy bằng root ở lần khởi động đầu của máy Ubuntu 24.04 gốc.
+# Vai trò ${role}: a = máy A (hạ tầng, migration, seed), b = máy ứng dụng trong ASG.
+# Không chứa bí mật: .env lấy từ SSM bằng IAM role của máy. Log: /var/log/smart-erp-boot.log
+set -euo pipefail
+exec > >(tee -a /var/log/smart-erp-boot.log) 2>&1
+
+ROLE="${role}"
+REGION="${region}"
+PREFIX="${ssm_prefix}"
+EFS_ID="${efs_id}"
+INTERNAL_LB_HOST="${internal_lb_host}"
+MACHINE_A_IP="${machine_a_ip}"
+GIT_BRANCH="${git_branch}"
+SEED_SERVICES="${seed_services}"
+APP_DIR=/opt/smart-erp
+export DEBIAN_FRONTEND=noninteractive
+log() { echo "[boot-$ROLE] $(date -u +%H:%M:%S) $*"; }
+
+log "Cài AWS CLI (snap)"
+snap wait system seed.loaded
+command -v aws > /dev/null || snap install aws-cli --classic
+
+log "Chờ tên DNS của EFS $EFS_ID (mount target mới tạo cần vài phút mới phân giải được)"
+for i in $(seq 1 60); do
+  getent hosts "$EFS_ID.efs.$REGION.amazonaws.com" > /dev/null && break
+  [ "$i" = 60 ] && { log "EFS không phân giải được sau 10 phút"; exit 1; }
+  sleep 10
+done
+
+log "Clone mã nguồn nhánh $GIT_BRANCH, rồi chạy scripts/aws/bootstrap-ec2.sh (Docker, EFS, thư mục con)"
+[ -d "$APP_DIR/.git" ] || git clone -q --branch "$GIT_BRANCH" https://github.com/ttung205/smart-erp.git "$APP_DIR"
+EFS_ID="$EFS_ID" REGION="$REGION" GIT_BRANCH="$GIT_BRANCH" bash "$APP_DIR/scripts/aws/bootstrap-ec2.sh"
+
+if [ "$ROLE" = b ]; then
+  log "Chờ RabbitMQ ở máy A ($MACHINE_A_IP:5672), tối đa 40 phút"
+  for i in $(seq 1 240); do
+    timeout 3 bash -c "</dev/tcp/$MACHINE_A_IP/5672" 2> /dev/null && break
+    [ "$i" = 240 ] && { log "Máy A chưa sẵn sàng"; exit 1; }
+    sleep 10
+  done
+  sleep 120 # máy A bật RabbitMQ trước migration: chờ thêm cho migration xong
+  INTERNAL_LB_HOST="$INTERNAL_LB_HOST" bash "$APP_DIR/scripts/aws/asg-boot.sh"
+  exit 0
+fi
+
+log "Máy A: lấy .env từ $PREFIX/env-app và chuyển sang vai trò a"
+umask 077
+aws ssm get-parameter --region "$REGION" --name "$PREFIX/env-app" --with-decryption \
+  --query Parameter.Value --output text > "$APP_DIR/.env.tmp"
+# Khác biệt giữa .env máy A và máy ứng dụng (xem scripts/aws/make-prod-env.ps1 -Ha): vai trò, bộ compose,
+# RabbitMQ cục bộ, bật giám sát. INTERNAL_LB_HOST đổi theo ALB nội bộ mỗi lần dựng lại.
+sed -i \
+  -e 's/^HA_ROLE=.*/HA_ROLE=a/' \
+  -e 's/docker-compose\.ha-b\.yml/docker-compose.ha-a.yml/' \
+  -e 's/^RABBITMQ_HOST=.*/RABBITMQ_HOST=rabbitmq/' \
+  -e '/^INTERNAL_LB_HOST=/d' \
+  "$APP_DIR/.env.tmp"
+echo "INTERNAL_LB_HOST=$INTERNAL_LB_HOST" >> "$APP_DIR/.env.tmp"
+grep -q '^COMPOSE_PROFILES=' "$APP_DIR/.env.tmp" || echo "COMPOSE_PROFILES=monitoring" >> "$APP_DIR/.env.tmp"
+mv "$APP_DIR/.env.tmp" "$APP_DIR/.env"
+chown ubuntu:ubuntu "$APP_DIR/.env"
+chmod 600 "$APP_DIR/.env"
+
+IMAGE_TAG=$(aws ssm get-parameter --region "$REGION" --name "$PREFIX/image-tag" --query Parameter.Value --output text)
+[[ "$IMAGE_TAG" =~ ^(latest|sha-[0-9a-f]{7,40})$ ]] || { log "Thẻ image không hợp lệ: $IMAGE_TAG"; exit 1; }
+
+log "Tạo schema và tài khoản trên RDS, rồi deploy $IMAGE_TAG kèm migration và seed ($SEED_SERVICES)"
+sudo -u ubuntu -H bash -lc "cd $APP_DIR && scripts/aws/rds-init.sh"
+sudo -u ubuntu -H bash -lc "cd $APP_DIR && IMAGE_TAG=$IMAGE_TAG SEED=1 SEED_SERVICES='$SEED_SERVICES' scripts/deploy-aws.sh"
+
+touch /var/lib/smart-erp-boot.done
+log "XONG"
