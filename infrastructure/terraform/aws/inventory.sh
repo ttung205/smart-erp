@@ -2,22 +2,13 @@
 # Liệt kê MỌI thứ có thể tính tiền trong tài khoản (CHỈ ĐỌC, không sửa gì). Chạy trong AWS CloudShell bằng quyền quản trị:
 #   bash inventory.sh | tee inventory.txt
 # Mục tiêu sau khi tạm ngưng: mọi mục dưới đây trống, trừ những mục ghi "(miễn phí)".
+# Không gọi Cost Explorer (mỗi lần gọi API tính 0,01 USD): xem chi phí ở Billing -> Bills trên console (miễn phí).
 set -uo pipefail
 R=${REGION:-ap-southeast-1}
 q() { "$@" 2>&1 | sed 's/^/    /'; }
 h() { echo; echo "== $*"; }
 
-h "Chi phí tháng này theo dịch vụ (USD)"
-start=$(date -u +%Y-%m-01); end=$(date -u -d tomorrow +%F)
-q aws ce get-cost-and-usage --time-period Start=$start,End=$end --granularity MONTHLY --metrics UnblendedCost \
-  --group-by Type=DIMENSION,Key=SERVICE \
-  --query 'ResultsByTime[0].Groups[?to_number(Metrics.UnblendedCost.Amount)>`0.005`].[Keys[0],Metrics.UnblendedCost.Amount]' --output text
-h "Chi phí 3 ngày gần nhất theo loại sử dụng (thứ đang chạy)"
-q aws ce get-cost-and-usage --time-period Start=$(date -u -d '3 days ago' +%F),End=$end --granularity MONTHLY --metrics UnblendedCost \
-  --group-by Type=DIMENSION,Key=USAGE_TYPE \
-  --query 'ResultsByTime[0].Groups[?to_number(Metrics.UnblendedCost.Amount)>`0.005`].[Keys[0],Metrics.UnblendedCost.Amount]' --output text
-
-h "EC2";               q aws ec2 describe-instances --region $R --filters Name=instance-state-name,Values=pending,running,stopping,stopped --query 'Reservations[].Instances[].[InstanceId,State.Name,InstanceType,Tags[?Key==`Name`]|[0].Value]' --output text
+h "EC2";              q aws ec2 describe-instances --region $R --filters Name=instance-state-name,Values=pending,running,stopping,stopped --query 'Reservations[].Instances[].[InstanceId,State.Name,InstanceType,Tags[?Key==`Name`]|[0].Value]' --output text
 h "EBS volume";        q aws ec2 describe-volumes --region $R --query 'Volumes[].[VolumeId,Size,State,Attachments[0].InstanceId]' --output text
 h "EBS snapshot";      q aws ec2 describe-snapshots --owner-ids self --region $R --query 'Snapshots[].[SnapshotId,VolumeSize,Description]' --output text
 h "AMI";               q aws ec2 describe-images --owners self --region $R --query 'Images[].[ImageId,Name]' --output text
