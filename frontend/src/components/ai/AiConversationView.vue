@@ -4,7 +4,7 @@
       <div :class="large ? 'max-w-4xl mx-auto space-y-5' : 'space-y-3'">
         <div v-if="!ai.messages.length" :class="large ? 'pt-10' : 'pt-4'">
           <div v-if="large" class="flex flex-col items-center text-center mb-6">
-            <span class="w-14 h-14 rounded-full bg-violet-100 text-violet-700 flex items-center justify-center mb-3">
+            <span class="w-14 h-14 rounded-full bg-slate-100 text-indigo-600 flex items-center justify-center mb-3">
               <i class="pi pi-sparkles text-2xl"></i>
             </span>
             <div class="text-lg font-semibold text-slate-800">Xin chào {{ firstName }}</div>
@@ -12,23 +12,25 @@
           </div>
           <div v-else class="text-xs text-slate-600 mb-2">Xin chào {{ firstName }}, bạn có thể hỏi ví dụ:</div>
           <div :class="large ? 'grid grid-cols-1 md:grid-cols-2 gap-2' : 'flex flex-col gap-1.5'">
-            <button
+            <Button
               v-for="s in suggestions"
               :key="s"
               type="button"
-              class="text-left rounded-[6px] border border-slate-200 bg-white hover:border-violet-300 hover:bg-violet-50 text-slate-700 cursor-pointer"
-              :class="large ? 'text-sm px-4 py-3' : 'text-xs px-3 py-2'"
+              severity="secondary"
+              outlined
+              :size="large ? 'small' : 'small'"
+              class="!justify-start !text-left !font-normal !rounded-[6px] !bg-white !border-slate-200 !text-slate-700 hover:!bg-slate-50"
+              :class="large ? '!text-sm !px-4 !py-3' : '!text-xs !px-3 !py-2'"
+              :label="s"
               @click="send(s)"
-            >
-              {{ s }}
-            </button>
+            />
           </div>
         </div>
 
         <div v-for="(m, idx) in ai.messages" :key="idx" class="flex" :class="m.role === 'user' ? 'justify-end' : 'justify-start'">
           <div
             v-if="m.role === 'user'"
-            class="max-w-[85%] rounded-[6px] bg-violet-600 text-white whitespace-pre-wrap break-words"
+            class="max-w-[85%] rounded-[6px] bg-indigo-600 text-white whitespace-pre-wrap break-words"
             :class="textSize"
           >{{ m.content }}</div>
           <div
@@ -58,15 +60,38 @@
               @dismiss="m.action_dismissed = true"
             />
 
-            <div v-if="m.tools?.length" class="mt-1.5 text-slate-400" :class="large ? 'text-xs' : 'text-[10px]'">
-              Nguồn: {{ m.tools.map((t) => TOOL_LABELS[t] || t).join(', ') }}
+            <div v-if="m.tools?.length || (m.id && !m.error)" class="mt-2 flex items-center justify-between gap-2 text-slate-400" :class="large ? 'text-xs' : 'text-[10px]'">
+              <span v-if="m.tools?.length" class="truncate">Nguồn: {{ m.tools.map((t) => TOOL_LABELS[t] || t).join(', ') }}</span>
+              <span v-else></span>
+              <div v-if="m.id && !m.error" class="flex items-center gap-1 shrink-0">
+                <Button
+                  icon="pi pi-thumbs-up"
+                  text
+                  size="small"
+                  aria-label="Hài lòng"
+                  :class="m.rating === 1 ? '!text-indigo-600' : '!text-slate-400'"
+                  class="!w-6 !h-6 !p-0"
+                  v-tooltip.top="'Hữu ích'"
+                  @click="rate(m, 1)"
+                />
+                <Button
+                  icon="pi pi-thumbs-down"
+                  text
+                  size="small"
+                  aria-label="Chưa hài lòng"
+                  :class="m.rating === -1 ? '!text-rose-600' : '!text-slate-400'"
+                  class="!w-6 !h-6 !p-0"
+                  v-tooltip.top="'Chưa chính xác'"
+                  @click="rate(m, -1)"
+                />
+              </div>
             </div>
           </div>
         </div>
 
         <div v-if="ai.sending" class="flex justify-start">
           <div class="rounded-[6px] bg-white border border-slate-200 text-slate-500 flex items-center gap-2" :class="textSize">
-            <i class="pi pi-spin pi-spinner text-violet-600"></i> Đang tra cứu dữ liệu...
+            <i class="pi pi-spin pi-spinner text-indigo-600"></i> Đang tra cứu dữ liệu...
           </div>
         </div>
       </div>
@@ -74,24 +99,24 @@
 
     <form class="border-t border-slate-200 shrink-0 bg-white" :class="large ? 'p-4' : 'p-2'" @submit.prevent="send()">
       <div class="flex items-end gap-2" :class="large ? 'max-w-4xl mx-auto' : ''">
-        <textarea
+        <Textarea
           ref="input"
           v-model="draft"
           :rows="large ? 2 : 1"
+          auto-resize
           maxlength="2000"
           placeholder="Nhập câu hỏi... (Enter để gửi, Shift+Enter xuống dòng)"
-          class="flex-1 resize-none border border-slate-300 rounded-[6px] focus:outline-none focus:border-violet-500"
-          :class="large ? 'text-sm px-3 py-2.5 max-h-48' : 'text-xs px-2.5 py-2 max-h-28'"
+          class="flex-1 rounded-[6px]"
+          :class="large ? 'text-sm max-h-48' : 'text-xs max-h-28'"
           :disabled="ai.sending"
           @keydown.enter.exact.prevent="send()"
-        ></textarea>
+        />
         <Button
           type="submit"
           icon="pi pi-send"
           :size="large ? undefined : 'small'"
           :label="large ? 'Gửi' : undefined"
           :disabled="!draft.trim() || ai.sending"
-          class="!bg-violet-600 !border-violet-600"
         />
       </div>
     </form>
@@ -101,6 +126,8 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import Button from 'primevue/button';
+import Textarea from 'primevue/textarea';
+import { useToast } from 'primevue/usetoast';
 import { useAiStore } from '../../stores/aiStore';
 import { hasPermission, canView } from '../../utils/rbac';
 import { renderMarkdown } from './aiMarkdown';
@@ -135,10 +162,23 @@ const TOOL_LABELS = {
   suggest_churn_retention: 'Kế hoạch giữ chân khách hàng',
   suggest_credit_action: 'Đề xuất xử lý công nợ',
   procurement_fast_order: 'Nguồn hàng & Đặt mua nhanh',
-  instant_quote_check: 'Báo giá sỉ & Kiểm tra tín dụng'
+  instant_quote_check: 'Báo giá sỉ & Kiểm tra tín dụng',
+  supplier_scorecard_evaluate: 'Xếp hạng KPI/SLA nhà cung cấp',
+  resolve_matching_discrepancy: 'Đối soát sai lệch PO ↔ Nhập kho',
+  inter_warehouse_transfer_plan: 'Đề xuất điều chuyển liên kho',
+  warehouse_slotting_rebalance: 'Phân loại ABC & Vị trí kho',
+  cycle_count_dispatcher: 'Lệnh kiểm kê đột xuất',
+  create_sales_order_nlp: 'Lên đơn bán hàng đa dòng',
+  suggest_accessory_bundle: 'Gợi ý bán kèm phụ kiện',
+  credit_risk_precheck: 'Thẩm định tín dụng trước xuất',
+  cash_flow_forecast_30d: 'Dự báo dòng tiền 30 ngày',
+  ledger_subledger_reconcile: 'Đối soát sổ cái & sổ chi tiết',
+  executive_root_cause_bi: 'Phân tích nguyên nhân biến động BI',
+  eoffice_doc_summarizer_dispatch: 'Tóm tắt tờ trình & Tuyến duyệt'
 };
 
 const ai = useAiStore();
+const toast = useToast();
 const draft = ref('');
 const scroller = ref(null);
 const input = ref(null);
@@ -167,7 +207,21 @@ async function scrollToEnd() {
 }
 
 function focus() {
-  nextTick(() => input.value?.focus());
+  nextTick(() => (input.value?.$el || input.value)?.focus?.());
+}
+
+async function rate(message, rating) {
+  try {
+    await ai.rateMessage(message, rating);
+    toast.add({
+      severity: 'info',
+      summary: 'Đã ghi nhận đánh giá',
+      detail: rating === 1 ? 'Cảm ơn phản hồi tích cực của bạn.' : 'Cảm ơn góp ý, nhóm kỹ thuật sẽ kiểm tra để cải thiện.',
+      life: 2500
+    });
+  } catch (e) {
+    toast.add({ severity: 'error', summary: 'Không lưu được đánh giá', detail: e.message, life: 4000 });
+  }
 }
 
 async function send(text) {

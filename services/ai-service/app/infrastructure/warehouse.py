@@ -10,7 +10,7 @@ import logging
 import time
 from contextlib import closing
 
-from simulator.people import REGION_OF
+from ..domain.regions import REGION_OF
 
 from . import db
 from .export_client import ExportClient
@@ -38,6 +38,8 @@ TABLES = {
     "fact_order_line": """order_id bigint, product_id bigint, quantity double, delivered double, price double,
         discount double, subtotal double, index ix_line_order (order_id)""",
     "stock": "product_id bigint primary key, on_hand bigint, available bigint",
+    "stock_by_warehouse": """warehouse_id bigint, product_id bigint, on_hand bigint, available bigint,
+        primary key (warehouse_id, product_id), index ix_sbw_product (product_id)""",
     "stock_move": """date varchar(10), product_id bigint, doc_type varchar(64), doc_id varchar(128), delta bigint,
         move_id bigint, warehouse_id bigint, balance_after bigint, created_by bigint,
         index ix_move_product (product_id, date)""",
@@ -134,14 +136,28 @@ def build(target: db.Connection, source: ExportClient) -> dict[str, int]:
          _num(line["selling_price"]), _num(line["discount_percent"]), _num(line["subtotal"]))
         for line in order_lines])
 
-    # Tồn bán được của sản phẩm = tổng các kho được bán (endpoint đã lọc can_sell)
+    # Tồn bán được của sản phẩm = tổng các kho được bán (endpoint đã lọc can_sell), đồng thời giữ chi tiết từng kho
     physical: dict[int, int] = {}
+    wh_physical: dict[tuple[int, int], int] = {}
     for s in stock_balances:
-        physical[s["product_id"]] = physical.get(s["product_id"], 0) + int(s["quantity"])
+        pid = s["product_id"]
+        wid = int(s.get("warehouse_id") or 1)
+        qty = int(s["quantity"])
+        physical[pid] = physical.get(pid, 0) + qty
+        wh_physical[(wid, pid)] = wh_physical.get((wid, pid), 0) + qty
     available: dict[int, int] = {}
+    wh_available: dict[tuple[int, int], int] = {}
     for r in reservation_balances:
-        available[r["product_id"]] = available.get(r["product_id"], 0) + int(r["quantity"])
+        pid = r["product_id"]
+        wid = int(r.get("warehouse_id") or 1)
+        qty = int(r["quantity"])
+        available[pid] = available.get(pid, 0) + qty
+        wh_available[(wid, pid)] = wh_available.get((wid, pid), 0) + qty
     put("stock", [(pid, physical.get(pid, 0), available.get(pid, 0)) for pid in set(physical) | set(available)])
+    put("stock_by_warehouse", [
+        (wid, pid, wh_physical.get((wid, pid), 0), wh_available.get((wid, pid), 0))
+        for wid, pid in sorted(set(wh_physical) | set(wh_available))
+    ])
     # inventory-service (.NET) bỏ trường null khỏi JSON: biến động do hệ thống tạo không có created_by
     put("stock_move", [
         (_day(m["created_at"]), m["product_id"], m["document_type"], m["document_id"], m["quantity_delta"],
@@ -166,7 +182,7 @@ def build(target: db.Connection, source: ExportClient) -> dict[str, int]:
     as_of = target.execute("select max(d) from (select max(date) d from fact_sales_new union all "
                            "select max(date) from fact_order_new) x").fetchone()[0]
     target.executemany("insert into meta_new values (?, ?)", [
-        ("as_of", as_of or ""), ("synced_at", time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()))])
+        ("as_of", as_of or ""), ("synced_at", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))])
     return counts
 
 
@@ -209,6 +225,26 @@ def sync() -> dict[str, int]:
 
 def connect() -> db.Connection:
     return db.connect(read_only=True)
+
+
+def read_meta(con: db.Connection | None = None) -> dict[str, str]:
+    """Đọc bảng meta (as_of, synced_at) từ kho phân tích; trả dict rỗng nếu kho chưa sẵn sàng."""
+    def _query(conn: db.Connection) -> dict[str, str]:
+        try:
+            return dict(conn.execute("select meta_key, meta_value from meta").fetchall())
+        except Exception:
+            try:
+                return dict(conn.execute("select key, value from meta").fetchall())
+            except Exception:
+                return {}
+
+    if con is not None:
+        return _query(con)
+    try:
+        with closing(connect()) as conn:
+            return _query(conn)
+    except Exception:
+        return {}
 
 
 def is_ready() -> bool:

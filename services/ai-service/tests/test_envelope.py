@@ -1,7 +1,7 @@
 """Envelope phản hồi chuẩn: meta.correlation_id và mã lỗi theo docs/contracts/api-spec.md."""
 import unittest
 
-from app import envelope
+from app.presentation import envelope
 
 
 class EnvelopeTest(unittest.TestCase):

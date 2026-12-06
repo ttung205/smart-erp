@@ -1,22 +1,22 @@
 <template>
   <div v-if="allowed && !isAiRoute">
-    <button
+    <Button
       v-if="!visible"
-      type="button"
-      class="fixed bottom-[118px] right-6 z-40 w-12 h-12 rounded-full bg-violet-600 hover:bg-violet-700 text-white flex items-center justify-center border border-violet-500 shadow-md cursor-pointer transition-transform hover:scale-105 active:scale-95"
+      icon="pi pi-sparkles"
+      rounded
+      aria-label="Mở trợ lý AI"
+      class="!fixed !bottom-[118px] !right-6 !z-40 !w-12 !h-12 !p-0 !bg-indigo-600 hover:!bg-indigo-700 !border-indigo-600"
       v-tooltip.left="'Trợ lý AI'"
       @click="open"
-    >
-      <i class="pi pi-sparkles text-lg"></i>
-    </button>
+    />
 
     <div
       v-if="visible"
-      class="fixed bottom-[54px] right-6 w-[460px] max-w-[calc(100vw-2rem)] h-[620px] max-h-[calc(100vh-5rem)] bg-white border border-slate-200 rounded-[6px] shadow-xl z-50 flex flex-col overflow-hidden"
+      class="fixed bottom-[54px] right-6 w-[460px] max-w-[calc(100vw-2rem)] h-[620px] max-h-[calc(100vh-5rem)] bg-white border border-slate-200 rounded-[6px] shadow-md z-50 flex flex-col overflow-hidden"
     >
       <header class="h-12 border-b border-slate-200 px-3 flex items-center justify-between shrink-0 select-none">
         <div class="flex items-center gap-2 min-w-0">
-          <span class="w-7 h-7 rounded-full bg-violet-100 text-violet-700 flex items-center justify-center shrink-0">
+          <span class="w-7 h-7 rounded-full bg-slate-100 text-indigo-600 flex items-center justify-center shrink-0">
             <i class="pi pi-sparkles text-xs"></i>
           </span>
           <div class="min-w-0">

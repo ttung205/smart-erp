@@ -1,33 +1,39 @@
 # ai-service — hướng dẫn cho AI coding agent
 
 Áp dụng toàn bộ quy tắc gốc tại `../../CLAUDE.md`. File này chỉ bổ sung những gì riêng cho service AI.
-Chi tiết tool, phân quyền và checklist nằm ở `.agents/rules/service-rules.md`. Hướng dẫn chạy và mô phỏng dữ liệu nằm ở `README.md`.
+Chi tiết route, 8 tầng kiến trúc, 34 tool, phân quyền và checklist nằm ở `.agents/rules/service-rules.md`. Hướng dẫn chạy và mô phỏng dữ liệu nằm ở `README.md`.
 
-## Vai trò
+## Vai trò & Kiến trúc
 
-- **Trợ lý AI chỉ đọc** (chat, gọi tool SQL trên kho phân tích) và **phân tích BI/ML** (dự báo doanh số, phân khúc RFM, rủi ro công nợ, gợi ý đặt hàng).
+- **Enterprise AI Agent 8 tầng** (chỉ đọc kho phân tích + sinh Action Card cho Frontend thực thi qua Gateway) và **phân tích BI/ML** (Holt-Winters, K-Means RFM, Credit Risk Scoring), kèm **MCP Server Adapter** (`/api/v1/ai/mcp`).
 - Port `8010`, prefix gateway `/api/v1/ai/`.
-- Stack: Python 3.14, FastAPI + Uvicorn, Groq (LLM tương thích OpenAI, tool calling), pandas / statsmodels (Holt-Winters) / scikit-learn (KMeans), chromadb + fastembed (RAG tài liệu nội bộ), MySQL kho phân tích `erp_analytics_db`.
+- Stack: Python 3.12+, FastAPI + Uvicorn, Groq Cloud / Local LLM (Ollama/vLLM), pandas / statsmodels / scikit-learn, chromadb + fastembed (RAG tài liệu nội bộ), MySQL kho phân tích `erp_analytics_db`, Langfuse Tracing (tùy chọn).
+- **Pythonic Clean Architecture 4 lớp** trong `app/`:
+  - `app/domain/`: mô hình & quy tắc nghiệp vụ thuần Python (`models.py`, `policies.py`, `regions.py`) — cấm import FastAPI, pymysql, httpx.
+  - `app/application/`: điều phối 8 tầng (`agent.py`, `guardrails.py`, `router.py`, `tools/` chia theo 5 phân hệ ERP).
+  - `app/infrastructure/`: DB, ETL, LLM, RAG, ML, Semantic Cache, Observability, Logging.
+  - `app/presentation/`: `envelope.py`, `deps.py`, `mcp_server.py`, `routers/` (`chat.py`, `analytics.py`, `observability.py`).
 
 ## Lệnh thường dùng
 
 ```bash
 cd services/ai-service
 .venv/Scripts/python -m uvicorn app.main:app --port 8010
-.venv/Scripts/python -m unittest tests.test_idmap tests.test_export_etl
+.venv/Scripts/python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
 ## Quy tắc riêng của service
 
 1. **Chỉ đọc nghiệp vụ.** Tool chỉ SELECT trên kho phân tích `erp_analytics_db`. Không ghi vào DB của service nghiệp vụ.
-2. **Không đọc database của service khác.** Dữ liệu đi qua ETL: gọi endpoint `/internal/analytics/*` của từng service (`app/export_client.py`) rồi nạp vào kho phân tích.
-3. **Tool lọc theo quyền người hỏi.** `available_tools(actor)` chỉ đưa cho LLM các tool người đó có quyền; `run_tool` kiểm tra lại trước khi chạy. AI không có quyền tối cao.
-4. **Số liệu do SQL tính**, đã định dạng sẵn. LLM chỉ chọn tool và diễn giải, không tự cộng trừ.
-5. **JWT**: tự xác thực HS256 bằng secret chung với identity-service (`app/auth.py`).
-6. **Thời gian** dùng UTC. Cấm dùng giờ server.
+2. **Không đọc database của service khác.** Dữ liệu đi qua ETL: gọi endpoint `/internal/exports/*` & `/internal/analytics/*` của từng service (`app/infrastructure/export_client.py`) rồi nạp vào kho phân tích.
+3. **Tool & MCP lọc theo quyền người hỏi.** `available_tools(actor)` chỉ đưa cho LLM/MCP các tool người đó có quyền; `run_tool` kiểm tra lại trước khi chạy. Semantic Cache phân vùng theo `(as_of, permission_fingerprint)`. AI không có quyền tối cao.
+4. **Số liệu do SQL/Python tính**, đã định dạng sẵn. LLM chỉ chọn tool và diễn giải, không tự cộng trừ.
+5. **JWT**: tự xác thực HS256 bằng secret chung với identity-service (`app/presentation/deps.py`).
+6. **Thời gian** dùng UTC (`datetime.now(timezone.utc)`), định dạng wire ISO 8601 có hậu tố `Z`. Cấm dùng giờ local server.
+7. **Truy vết log**: mọi log record tự động gắn `service=ai-service`, `correlation_id`, `user_id` qua `app/infrastructure/logging_setup.py`.
 
 ## Việc cần biết trước khi sửa
 
-- `POST /api/v1/ai/sync` chỉ cho SUPER_ADMIN (đã kiểm tra trong `app/main.py`).
+- `POST /api/v1/ai/sync` và `GET /api/v1/ai/observability/metrics` chỉ cho `SUPER_ADMIN`.
 - `data/*.db`, `simulator/.backup/`, `.env` là dữ liệu và cấu hình cục bộ. Không commit.
 - Tài liệu RAG đọc từ `docs/knowledge/`. Đây là nội dung trả lời người dùng cuối, không phải quy tắc viết code.

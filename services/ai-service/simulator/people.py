@@ -10,6 +10,8 @@ import re
 import unicodedata
 from pathlib import Path
 
+from app.domain.regions import REGION_OF  # nguồn duy nhất, dùng chung với kho phân tích
+
 DATA_DIR = Path(__file__).resolve().parent / "data"
 
 HO = (["Nguyễn"] * 30 + ["Trần"] * 11 + ["Lê"] * 9 + ["Phạm"] * 7 + ["Hoàng"] * 5 + ["Huỳnh"] * 4
@@ -35,18 +37,6 @@ DUONG = ["Trần Hưng Đạo", "Lê Lợi", "Nguyễn Trãi", "Quang Trung", "H
          "Nguyễn Thái Học", "Tôn Đức Thắng", "Hoàng Hoa Thám", "Cách Mạng Tháng Tám", "Nguyễn Tất Thành",
          "Phan Đình Phùng", "Lê Thánh Tông", "Hoàng Diệu", "Chu Văn An", "Quốc lộ 1A", "Đại lộ Thăng Long"]
 
-# Phân vùng 34 tỉnh/thành sau sáp nhập (theo tên trong dữ liệu hành chính 2025)
-REGION_OF = {
-    "Thành phố Hà Nội": "Bắc", "Tỉnh Cao Bằng": "Bắc", "Tỉnh Tuyên Quang": "Bắc", "Tỉnh Điện Biên": "Bắc",
-    "Tỉnh Lai Châu": "Bắc", "Tỉnh Sơn La": "Bắc", "Tỉnh Lào Cai": "Bắc", "Tỉnh Thái Nguyên": "Bắc",
-    "Tỉnh Lạng Sơn": "Bắc", "Tỉnh Quảng Ninh": "Bắc", "Tỉnh Bắc Ninh": "Bắc", "Tỉnh Phú Thọ": "Bắc",
-    "Thành phố Hải Phòng": "Bắc", "Tỉnh Hưng Yên": "Bắc", "Tỉnh Ninh Bình": "Bắc",
-    "Tỉnh Thanh Hóa": "Trung", "Tỉnh Nghệ An": "Trung", "Tỉnh Hà Tĩnh": "Trung", "Tỉnh Quảng Trị": "Trung",
-    "Thành phố Huế": "Trung", "Thành phố Đà Nẵng": "Trung", "Tỉnh Quảng Ngãi": "Trung", "Tỉnh Gia Lai": "Trung",
-    "Tỉnh Khánh Hòa": "Trung", "Tỉnh Đắk Lắk": "Trung", "Tỉnh Lâm Đồng": "Trung",
-    "Tỉnh Đồng Nai": "Nam", "Thành phố Hồ Chí Minh": "Nam", "Tỉnh Tây Ninh": "Nam", "Tỉnh Đồng Tháp": "Nam",
-    "Tỉnh Vĩnh Long": "Nam", "Tỉnh An Giang": "Nam", "Thành phố Cần Thơ": "Nam", "Tỉnh Cà Mau": "Nam",
-}
 # Trọng số dân số/sức mua tương đối trong vùng
 PROVINCE_WEIGHT = {
     "Thành phố Hà Nội": 9, "Thành phố Hải Phòng": 4, "Tỉnh Bắc Ninh": 3, "Tỉnh Hưng Yên": 3, "Tỉnh Ninh Bình": 3,

@@ -11,5 +11,10 @@ export const aiApi = {
     })),
   conversations: () => unwrap(apiClient(`${root}/conversations`)),
   conversation: (id) => unwrap(apiClient(`${root}/conversations/${id}`)),
-  deleteConversation: (id) => unwrap(apiClient(`${root}/conversations/${id}`, { method: 'DELETE' }))
+  deleteConversation: (id) => unwrap(apiClient(`${root}/conversations/${id}`, { method: 'DELETE' })),
+  feedback: (messageId, rating, comment = null) =>
+    unwrap(apiClient(`${root}/messages/${messageId}/feedback`, {
+      method: 'POST',
+      body: JSON.stringify({ rating, comment })
+    }))
 };

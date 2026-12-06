@@ -507,7 +507,7 @@ def compute_overview_kpis(
 # ==============================================================================
 def _data_source(kind: str, location: str) -> Dict[str, Any]:
     """Mô tả nguồn dữ liệu để giao diện ghi rõ người xem đang thấy dữ liệu mô phỏng hay dữ liệu thật."""
-    from . import config
+    from .. import config
 
     label = ("Dữ liệu mô phỏng do bộ simulator của dự án sinh ra, không phải số liệu của doanh nghiệp thật"
              if config.ANALYTICS_DATA_SIMULATED else "Dữ liệu giao dịch của hệ thống ERP")
@@ -527,7 +527,8 @@ def load_datasets() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, Dict[str,
     kho chưa dựng hoặc rỗng thì báo lỗi rõ ràng để màn hình phân tích không hiển thị số liệu từ nguồn khác.
 
     Trả thêm mô tả nguồn dữ liệu (xem _data_source)."""
-    from . import config, warehouse
+    from .. import config
+    from . import warehouse
 
     with warehouse.connect() as con:
         fact_sales = _frame(con, "SELECT date, invoice_number, order_id, order_number, customer_id, product_id, "

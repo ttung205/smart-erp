@@ -5,8 +5,8 @@
 import json
 import sys
 
-from app.auth import Actor
-from app.tools import run_tool
+from app.domain.models import Actor
+from app.application.tools import run_tool
 
 actor = Actor(id=1, name="Admin", email="a@erp.local", roles=["SUPER_ADMIN"])
 CASES = [

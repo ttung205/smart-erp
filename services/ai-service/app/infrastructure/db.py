@@ -8,7 +8,7 @@ import pymysql
 from pymysql.constants import FIELD_TYPE
 from pymysql.converters import conversions
 
-from . import config
+from .. import config
 
 # PIPES_AS_CONCAT: giữ nguyên cú pháp `a || ' ' || b` của các truy vấn tool.
 # Không bật ONLY_FULL_GROUP_BY: các truy vấn báo cáo chọn cột phụ thuộc khóa nhóm.
@@ -115,9 +115,9 @@ def connect(database: str | None = None, *, read_only: bool = False) -> Connecti
 
 
 def to_text(value):
-    """Chuẩn hóa giá trị đọc từ MySQL về dạng chuỗi/số như kho phân tích đang lưu."""
+    """Chuẩn hóa giá trị đọc từ MySQL về dạng chuỗi/số chuẩn wire (ISO 8601 UTC có hậu tố Z)."""
     if isinstance(value, datetime):
-        return value.strftime("%Y-%m-%d %H:%M:%S")
+        return value.strftime("%Y-%m-%dT%H:%M:%SZ")
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, Decimal):
