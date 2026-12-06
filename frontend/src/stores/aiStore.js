@@ -25,10 +25,12 @@ export const useAiStore = defineStore('ai', () => {
       conversationId.value = res.conversation_id;
       asOf.value = res.as_of || asOf.value;
       messages.value.push({
+        id: res.message_id || null,
         role: 'assistant',
         content: res.answer,
         tools: res.tools_used,
-        action_schema: res.action_schema
+        action_schema: res.action_schema,
+        rating: null
       });
       if (isNew) loadHistory();
     } catch (e) {
@@ -57,7 +59,13 @@ export const useAiStore = defineStore('ai', () => {
     if (id === conversationId.value && messages.value.length) return;
     const rows = await aiApi.conversation(id);
     conversationId.value = id;
-    messages.value = rows.map((r) => ({ role: r.role, content: r.content }));
+    messages.value = rows.map((r) => ({ id: r.id, role: r.role, content: r.content, rating: null }));
+  }
+
+  async function rateMessage(message, rating) {
+    if (!message?.id) return;
+    await aiApi.feedback(message.id, rating);
+    message.rating = rating;
   }
 
   async function removeConversation(id) {
@@ -74,6 +82,6 @@ export const useAiStore = defineStore('ai', () => {
 
   return {
     conversationId, messages, history, sending, loadingHistory, asOf,
-    send, newConversation, loadHistory, loadConversation, removeConversation, reset
+    send, newConversation, loadHistory, loadConversation, rateMessage, removeConversation, reset
   };
 });

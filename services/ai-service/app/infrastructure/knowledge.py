@@ -16,7 +16,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import config
+from .. import config
 
 log = logging.getLogger("ai.knowledge")
 
@@ -187,3 +187,14 @@ def warmup() -> int:
 def search(query: str, group: str | None = None, limit: int = 4) -> list[dict]:
     """Các đoạn liên quan nhất, xếp giảm dần theo độ liên quan (cosine, 0..1)."""
     return _index.search(query, group, limit)
+
+
+def embed_text(text: str) -> list[float] | None:
+    """Nhúng một đoạn văn bản bằng model fastembed đang nạp sẵn (dùng chung cho Semantic Cache).
+
+    Trả về None nếu model chưa sẵn sàng để caller fallback an toàn mà không làm gián đoạn luồng chat.
+    """
+    try:
+        return _index._embed([text])[0]
+    except Exception:
+        return None

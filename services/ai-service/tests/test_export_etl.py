@@ -9,8 +9,9 @@ from unittest import mock
 
 import httpx
 
-from app import config, export_client, warehouse
-from app.export_client import DependencyUnavailable, ExportClient
+from app import config
+from app.infrastructure import export_client, warehouse
+from app.infrastructure.export_client import DependencyUnavailable, ExportClient
 
 ITEMS = {
     "/api/internal/exports/products": [{

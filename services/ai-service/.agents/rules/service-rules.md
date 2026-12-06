@@ -2,59 +2,63 @@
 
 Đọc cùng `../../../../CLAUDE.md` (gốc repo) và `../../CLAUDE.md` (tổng quan service).
 
-## 1. Hợp đồng API
+## 1. Hợp đồng API (15 đường dẫn)
 
 | Route | Phương thức | Xác thực | Ghi chú |
 |---|---|---|---|
 | `/api/v1/ai/health`, `/health` | GET | không | trạng thái model, LLM, kho phân tích |
-| `/api/v1/ai/chat` | POST | JWT | body `{message (1–2000 ký tự), conversation_id?}` → `{conversation_id, answer, tools_used, as_of}` |
+| `/api/v1/ai/chat` | POST | JWT (`ai.use`) | `{message (1–2000), conversation_id?}` → `{conversation_id, message_id, answer, tools_used, as_of, action_schema, intent, cache_hit}` |
 | `/api/v1/ai/conversations` | GET | JWT | lịch sử hội thoại của chính người dùng |
 | `/api/v1/ai/conversations/{id}` | GET, DELETE | JWT | chỉ thao tác trên hội thoại của mình |
-| `/api/v1/ai/sync` | POST | JWT + SUPER_ADMIN | đồng bộ kho phân tích ngay |
-| `/api/v1/ai/analytics/overview` | GET | JWT + `ai.use` hoặc `finance.view` hoặc SUPER_ADMIN | KPI tổng quan |
+| `/api/v1/ai/messages/{id}/feedback` | POST | JWT | đánh giá câu trả lời trợ lý (`rating: 1 \| -1`, `comment?`) |
+| `/api/v1/ai/sync` | POST | JWT + `SUPER_ADMIN` | đồng bộ kho phân tích ngay & xóa Semantic Cache nếu swap |
+| `/api/v1/ai/observability/metrics` | GET | JWT + `SUPER_ADMIN` | telemetry P50/P95/P99, cache hit, guardrail, tokens, feedback |
+| `/api/v1/ai/mcp` | POST | JWT | cổng JSON-RPC 2.0 chuẩn MCP (Tools, Resources, Prompts có RBAC) |
+| `/api/v1/ai/mcp/manifest` | GET | JWT | danh mục Tools, Resources, Prompts theo quyền của người gọi |
+| `/api/v1/ai/analytics/overview` | GET | JWT + `ai.use` / `finance.view` / `SUPER_ADMIN` | KPI tổng quan |
 | `/api/v1/ai/analytics/forecast` | GET | như trên | dự báo doanh số theo ngày (Holt-Winters) |
 | `/api/v1/ai/analytics/rfm-clusters` | GET | như trên | phân khúc khách hàng (KMeans, 4 cụm), lọc `cluster_key` |
 | `/api/v1/ai/analytics/credit-risk` | GET | như trên | rủi ro công nợ |
-| `/api/v1/ai/analytics/refresh` | POST | JWT + `ai.use` hoặc SUPER_ADMIN | huấn luyện lại mô hình, ETL chỉ chạy khi bật cấu hình và người gọi là SUPER_ADMIN |
+| `/api/v1/ai/analytics/refresh` | POST | JWT + `ai.use` / `SUPER_ADMIN` | huấn luyện lại mô hình; ETL chỉ chạy khi bật cấu hình và là `SUPER_ADMIN` |
 
 Quy tắc chung:
-- Phản hồi thành công bọc `{"success": true, "data": ...}` (hàm `ok()` trong `app/main.py`).
-- Envelope do `app/envelope.py` tạo: `ok()` và `fail()`. Mọi phản hồi có `meta.correlation_id` (lấy từ `X-Correlation-ID` hoặc sinh mới) và `meta.timestamp`.
-- Mã lỗi theo `docs/contracts/api-spec.md`: `UNAUTHENTICATED` (401), `PERMISSION_DENIED` (403), `RESOURCE_NOT_FOUND` (404), `VALIDATION_FAILED` (422, kể cả lỗi schema của FastAPI), `DEPENDENCY_UNAVAILABLE` (503, LLM không phản hồi).
-- Pydantic schema dùng snake_case, khớp JSON trên wire.
+- Envelope do `app/presentation/envelope.py` tạo: `ok()` và `fail()` có `meta.correlation_id` và `meta.timestamp`.
+- Mã lỗi chuẩn: `UNAUTHENTICATED` (401), `PERMISSION_DENIED` (403), `RESOURCE_NOT_FOUND` (404), `VALIDATION_FAILED` (422), `DEPENDENCY_UNAVAILABLE` (503).
+- Thời gian: UTC (`datetime.now(timezone.utc)`), định dạng wire ISO 8601 có hậu tố `Z`.
 
-## 2. Tool của trợ lý
+## 2. Bản đồ 8 Tầng Enterprise AI Agent
 
-- Định nghĩa trong `app/tools.py` (`TOOLS`, `TOOL_BY_NAME`), mỗi tool là `Tool(name, mô tả, schema, permissions, handler)`. Hiện có 22 tool.
-- Tên tool: `sales_report`, `compare_sales`, `inventory_status`, `product_info`, `product_trend`, `customer_info`, `receivables_report`, `purchase_report`, `supplier_info`, `stock_card_trace`, `purchase_price_variance_alert`, `order_list`, `procurement_fast_order`, `instant_quote_check`, `demand_forecast`, `rfm_customer_segmentation`, `credit_risk_radar`, `search_company_policy`, `slow_moving_deadstock_radar`, `suggest_restock_plan`, `suggest_churn_retention`, `suggest_credit_action`.
-- Tham số vào tool là `dict` đã kiểm tra; lỗi tham số trả `{"loi": ...}` để LLM diễn giải, không ném exception ra ngoài.
-- Sau mỗi lượt hỏi, nhật ký tool được ghi bằng `store.log_tool_calls` (gọi từ `app/agent.py`) để truy vết.
+| Tầng | Module | Chức năng |
+|---|---|---|
+| 01 Model | `app/infrastructure/llm.py` | Groq Cloud + Fallback 429 + Local LLM (Ollama/vLLM) + usage tokens |
+| 02 System Prompt | `app/application/agent.py` | Dynamic injection `name`, `roles`, `as_of`, `synced_at`, `denied` |
+| 03 RAG | `app/infrastructure/knowledge.py` | ChromaDB in-process + FastEmbed ONNX trên `docs/knowledge/` (4 nhóm) |
+| 04 Tools & MCP | `app/application/tools/` + `app/presentation/mcp_server.py` | 34 tools chia 5 phân hệ ERP + MCP JSON-RPC 2.0 (Tools, Resources, Prompts) |
+| 05 Phân quyền | `app/presentation/deps.py` + `app/application/tools/registry.py` | JWT HS256, tiền lọc `available_tools`, hậu kiểm `run_tool`, `can_execute` |
+| 06 Guardrails | `app/application/guardrails.py` | Input (chống Prompt Injection/Exfiltration/SQLi) & Output (PII, Citation, Grounding) |
+| 07 Cache + Router | `app/application/router.py` + `app/infrastructure/semantic_cache.py` | Smart Intent Router (`chitchat/rag/copilot/ml/sql`) + Semantic Cache phân vùng RBAC |
+| 08 Observability | `app/infrastructure/observability.py` + `app/presentation/routers/observability.py` | Langfuse (tùy chọn), `ai_traces`, P50/P95/P99, Feedback Loop (`message_feedback`) |
 
 ## 3. ETL và kho phân tích
 
-- `app/warehouse.py`: đồng bộ định kỳ (`SYNC_INTERVAL_SECONDS`) từ các endpoint export nội bộ, ghi vào schema `erp_analytics_db`, hoán đổi bản mới khi xong (swap).
-- Khi kho được hoán đổi, `ml.warmup_cache()` huấn luyện lại để màn hình BI thấy dữ liệu mới.
-- Lỗi đồng bộ được log kèm `service=ai-service`, `user_id=system`. Không nuốt lỗi.
+- `app/infrastructure/warehouse.py`: đồng bộ định kỳ (`SYNC_INTERVAL_SECONDS`), dựng bảng `*_new` (gồm cả `stock_by_warehouse`) rồi `RENAME TABLE` nguyên tử.
+- Khi kho được hoán đổi (`swapped == 1`), xóa `semantic_cache.cache.clear()` và gọi `ml.warmup_cache()`.
 
-## 4. Học máy và RAG
-
-- Dự báo: Holt-Winters theo mùa tuần, kiểm định ngoài mẫu 30 ngày (`ml.py`).
-- Phân khúc: RFM + KMeans (`n_clusters=4`, `random_state=42`).
-- Gợi ý đặt hàng: `suggest_restock_plan` và `procurement_fast_order` (`ml.get_sku_procurement_ml_insight`).
-- RAG: `app/knowledge.py` đọc `docs/knowledge/`, chunk theo heading, index bằng chromadb, embedding bằng fastembed. Index dựng lúc khởi động, nếu lỗi thì thử lại khi tool được gọi.
-
-## 5. Kiểm thử
+## 4. Kiểm thử
 
 - `tests/test_idmap.py`: ánh xạ mã nội bộ.
 - `tests/test_export_etl.py`: ETL qua export API.
-- `tests/smoke_tools.py`: chạy thử tool trên kho thật.
-- Thêm tool mới thì thêm test kiểm tra quyền: người không có quyền không được thấy tool và không chạy được tool.
+- `tests/test_envelope.py`: chuẩn envelope & correlation ID.
+- `tests/test_stage1_architecture.py`: domain policies, RBAC tools, UTC, structured logging, Local LLM.
+- `tests/test_stage2_guardrails_router.py`: Guardrails Input/Output, Smart Intent Router, Semantic Cache isolation, Agent pipeline.
+- `tests/test_stage3_tools_and_knowledge.py`: tài liệu `policy/`, 12 tools mở rộng & RBAC.
+- `tests/test_stage4_mcp_observability.py`: MCP Server JSON-RPC 2.0, Observability Collector & Feedback Loop.
+- `tests/smoke_tools.py`: chạy thử tool trên kho MySQL thật.
 
-## 6. Checklist trước khi bàn giao
+## 5. Checklist trước khi bàn giao
 
-- [ ] Tool mới khai báo `permissions` đúng.
-- [ ] Tool chỉ SELECT trên `erp_analytics_db`.
+- [ ] Domain (`app/domain/`) không import FastAPI, pymysql, httpx, chromadb hay pandas.
+- [ ] Tool mới khai báo `permissions` và `TOOL_SCOPE` đúng, chỉ SELECT trên `erp_analytics_db`.
 - [ ] Số liệu tính bằng SQL/Python, không để LLM tính.
-- [ ] Không đọc DB của service khác.
-- [ ] Thời gian UTC.
-- [ ] Không commit `.env`, `data/*.db`, `simulator/.backup/`.
+- [ ] Thời gian UTC chuẩn, không dùng `datetime.now()` hay `date.today()`.
+- [ ] Không commit `.env`, `data/*.db`, `scratch/`, `simulator/.backup/`.

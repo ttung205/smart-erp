@@ -6,20 +6,16 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import datetime, timezone
 
-from . import config, llm, store, warehouse
-from .auth import Actor
+from .. import config
+from ..domain.models import Actor
+from ..infrastructure import llm, observability, semantic_cache, store, warehouse
+from ..presentation.envelope import current_correlation_id
+from . import guardrails, router
 from .tools import TOOL_SCOPE, TOOLS, available_tools, run_tool
 
 log = logging.getLogger("ai.agent")
-
-ROLE_LABELS = {
-    "SUPER_ADMIN": "Quản trị hệ thống", "SALE": "Nhân viên kinh doanh", "SALE_MANAGER": "Trưởng phòng kinh doanh",
-    "PURCHASE": "Nhân viên mua hàng", "PURCHASE_MANAGER": "Trưởng phòng mua hàng", "LOGISTIC": "Nhân viên kho vận",
-    "LOGISTIC_MANAGER": "Trưởng phòng kho vận", "FINANCE_ACCOUNTING": "Kế toán",
-    "FINANCE_ACCOUNTING_MANAGER": "Kế toán trưởng", "TECHNICAL": "Kỹ thuật viên", "TECHNICAL_MANAGER": "Trưởng phòng kỹ thuật",
-}
 
 SYSTEM_PROMPT = """Bạn là Trợ lý AI nội bộ của công ty Smart ERP, nhà phân phối thiết bị gia dụng (kho tại Hà Nội; khách hàng gồm đại lý, nhà phân phối cấp 2, khách dự án và khách lẻ trên toàn quốc).
 
@@ -59,42 +55,112 @@ class Answer:
     tools_used: list[str] = field(default_factory=list)
     as_of: str | None = None
     action_schema: dict | None = None
+    intent: str | None = None
+    cache_hit: bool = False
+    message_id: int | None = None
 
 
-def _system_prompt(actor: Actor) -> tuple[str, str]:
-    meta = {}
-    try:
-        with warehouse.connect() as con:
-            try:
-                meta = dict(con.execute("select meta_key, meta_value from meta").fetchall())
-            except Exception:
-                try:
-                    meta = dict(con.execute("select key, value from meta").fetchall())
-                except Exception:
-                    pass
-    except Exception:
-        pass
-    roles = ", ".join(ROLE_LABELS.get(r, r) for r in actor.roles) or "nhân viên"
+def _system_prompt(actor: Actor) -> tuple[str, str | None]:
+    meta = warehouse.read_meta()
     denied = [TOOL_SCOPE[t.name] for t in TOOLS if t.name in TOOL_SCOPE and not actor.can(*t.permissions)]
-    prompt = SYSTEM_PROMPT.format(name=actor.name, roles=roles, today=date.today().isoformat(),
-                                  denied=", ".join(denied) or "(không có giới hạn)",
-                                  as_of=meta.get("as_of", "?"), synced_at=meta.get("synced_at", "?"))
+    prompt = SYSTEM_PROMPT.format(
+        name=actor.name, roles=actor.role_labels(), today=datetime.now(timezone.utc).date().isoformat(),
+        denied=", ".join(denied) or "(không có giới hạn)",
+        as_of=meta.get("as_of", "?"), synced_at=meta.get("synced_at", "?"),
+    )
     return prompt, meta.get("as_of")
 
 
+def _emit_trace(*, actor: Actor, conv_id: int, message_id: int | None, intent: str, model: str,
+                cache_hit: bool, blocked_category: str | None, tokens_in: int, tokens_out: int,
+                total_ms: int, llm_ms: int, tool_ms: int, tools_used: list[str],
+                grounding_warnings: list[str]) -> None:
+    corr_id = current_correlation_id() or "-"
+    observability.collector.record(observability.TraceRecord(
+        correlation_id=corr_id, user_id=actor.id, conversation_id=conv_id, message_id=message_id,
+        intent=intent, model=model, cache_hit=cache_hit, blocked_category=blocked_category,
+        tokens_in=tokens_in, tokens_out=tokens_out, total_latency_ms=total_ms,
+        llm_latency_ms=llm_ms, tool_latency_ms=tool_ms, tools_used=tools_used,
+        grounding_warnings=grounding_warnings,
+    ))
+    try:
+        store.log_trace(
+            correlation_id=corr_id, conversation_id=conv_id, message_id=message_id, user_id=actor.id,
+            intent=intent, model=model, cache_hit=cache_hit, tokens_in=tokens_in, tokens_out=tokens_out,
+            latency_ms=total_ms,
+        )
+    except Exception:
+        log.debug("Bỏ qua ghi ai_traces vào DB (có thể đang chạy unit test hoặc DB chưa sẵn sàng)")
+
+
 async def ask(actor: Actor, message: str, conversation_id: int | None) -> Answer:
+    req_started = time.perf_counter()
     conv_id = store.get_or_create_conversation(actor.id, conversation_id, message)
-    prompt, as_of = _system_prompt(actor)
-    tools = available_tools(actor)
-    messages = [{"role": "system", "content": prompt}, *store.history(conv_id, config.HISTORY_MESSAGES),
-                {"role": "user", "content": message}]
+    history = store.history(conv_id, config.HISTORY_MESSAGES)
     store.add_message(conv_id, "user", message)
 
+    # 1. Tầng 06.1 — Input Guardrail (chặn Prompt Injection / Exfiltration / SQLi trước khi tốn token)
+    in_guard = guardrails.check_input(message)
+    if not in_guard.allowed:
+        safe_reply = in_guard.safe_reply or "Yêu cầu không hợp lệ."
+        msg_id = store.add_message(conv_id, "assistant", safe_reply)
+        total_ms = int((time.perf_counter() - req_started) * 1000)
+        intent_name = f"blocked:{in_guard.category}"
+        _emit_trace(actor=actor, conv_id=conv_id, message_id=msg_id, intent=intent_name, model="guardrail",
+                    cache_hit=False, blocked_category=in_guard.category, tokens_in=0, tokens_out=0,
+                    total_ms=total_ms, llm_ms=0, tool_ms=0, tools_used=[], grounding_warnings=[])
+        return Answer(conv_id, safe_reply, [], None, None, intent=intent_name, cache_hit=False, message_id=msg_id)
+
+    # 2. Tầng 07.2 — Smart Intent Router (chitchat trả ngay < 5ms; nghiệp vụ lọc đúng nhóm tool theo RBAC)
+    decision = router.route(actor, message, has_history=bool(history))
+    if decision.direct_reply is not None:
+        msg_id = store.add_message(conv_id, "assistant", decision.direct_reply)
+        total_ms = int((time.perf_counter() - req_started) * 1000)
+        _emit_trace(actor=actor, conv_id=conv_id, message_id=msg_id, intent="chitchat", model="router",
+                    cache_hit=False, blocked_category=None, tokens_in=0, tokens_out=0,
+                    total_ms=total_ms, llm_ms=0, tool_ms=0, tools_used=[], grounding_warnings=[])
+        log.info("conv=%s intent=chitchat cache_hit=False tokens_in=0 tokens_out=0", conv_id)
+        return Answer(conv_id, decision.direct_reply, [], None, None, intent="chitchat", cache_hit=False, message_id=msg_id)
+
+    prompt, as_of = _system_prompt(actor)
+
+    # 3. Tầng 07.1 — Semantic Response Cache (chỉ cho câu hỏi độc lập, phân vùng chặt theo as_of + quyền RBAC)
+    permitted_names = [t.name for t in available_tools(actor)]
+    cache_partition = f"{as_of or '?'}|{semantic_cache.permission_fingerprint(actor, permitted_names)}"
+    can_use_cache = not history and decision.intent != "copilot"
+    if can_use_cache:
+        hit = await asyncio.to_thread(semantic_cache.cache.lookup, cache_partition, message)
+        if hit is not None:
+            cached, score = hit
+            msg_id = store.add_message(conv_id, "assistant", cached.answer)
+            total_ms = int((time.perf_counter() - req_started) * 1000)
+            _emit_trace(actor=actor, conv_id=conv_id, message_id=msg_id, intent=decision.intent, model="semantic-cache",
+                        cache_hit=True, blocked_category=None, tokens_in=0, tokens_out=0,
+                        total_ms=total_ms, llm_ms=0, tool_ms=0, tools_used=cached.tools_used, grounding_warnings=[])
+            log.info("conv=%s intent=%s cache_hit=True similarity=%.3f tokens_in=0 tokens_out=0",
+                     conv_id, decision.intent, score)
+            return Answer(conv_id, cached.answer, cached.tools_used, cached.as_of or as_of, None,
+                          intent=decision.intent, cache_hit=True, message_id=msg_id)
+
+    # 4. Vòng lặp Agent (Tầng 01 Model + Tầng 02 Prompt + Tầng 04/05 Tools & RBAC)
+    tools = decision.tools
+    messages = [{"role": "system", "content": prompt}, *history, {"role": "user", "content": message}]
+
     calls_log: list[dict] = []
+    tool_outputs: list[dict] = []
     latest_action_schema: dict | None = None
     answer = ""
+    model_used = config.GROQ_MODEL
+    tokens_in = tokens_out = 0
+    llm_ms = tool_ms = 0
     for _ in range(config.MAX_TOOL_ROUNDS):
-        reply = await llm.chat(messages, [t.schema() for t in tools])
+        t_llm = time.perf_counter()
+        llm_res = await llm.chat(messages, [t.schema() for t in tools])
+        llm_ms += int((time.perf_counter() - t_llm) * 1000)
+        model_used = llm_res.model
+        tokens_in += llm_res.prompt_tokens
+        tokens_out += llm_res.completion_tokens
+        reply = llm_res.message
         tool_calls = reply.get("tool_calls") or []
         if not tool_calls:
             answer = (reply.get("content") or "").strip()
@@ -108,19 +174,52 @@ async def ask(actor: Actor, message: str, conversation_id: int | None) -> Answer
                 args = {}
             started = time.perf_counter()
             result = await asyncio.to_thread(run_tool, actor, name, args)
+            elapsed = int((time.perf_counter() - started) * 1000)
+            tool_ms += elapsed
+            tool_outputs.append({"tool": name, "result": result})
             if isinstance(result, dict) and "action_schema" in result:
                 latest_action_schema = result["action_schema"]
             content = json.dumps(result, ensure_ascii=False, default=str)
             calls_log.append({"tool": name, "arguments": args, "ok": "loi" not in result,
-                              "result_chars": len(content), "duration_ms": int((time.perf_counter() - started) * 1000)})
+                              "result_chars": len(content), "duration_ms": elapsed})
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": content[:12000]})
     if not answer:
         # Hết số vòng mà model vẫn muốn gọi tool: yêu cầu trả lời với dữ liệu đã có
         messages.append({"role": "user", "content": "Hãy trả lời ngay với dữ liệu đã có."})
-        answer = ((await llm.chat(messages)).get("content") or "").strip() or "Xin lỗi, tôi chưa trả lời được câu này."
+        t_llm = time.perf_counter()
+        llm_res = await llm.chat(messages)
+        llm_ms += int((time.perf_counter() - t_llm) * 1000)
+        model_used = llm_res.model
+        tokens_in += llm_res.prompt_tokens
+        tokens_out += llm_res.completion_tokens
+        answer = (llm_res.message.get("content") or "").strip() or "Xin lỗi, tôi chưa trả lời được câu này."
+
+    # 5. Tầng 06.2 — Output Guardrail (che PII/secret, đảm bảo trích nguồn RAG, kiểm tra số liệu)
+    out_guard = guardrails.check_output(answer, tool_outputs)
+    answer = out_guard.answer
+    tools_used = list(dict.fromkeys(c["tool"] for c in calls_log))
+
+    # Lưu Semantic Cache nếu là câu hỏi độc lập, không sinh Action Card cá nhân hóa và không có cảnh báo số liệu
+    if can_use_cache and latest_action_schema is None and not out_guard.grounding_warnings:
+        await asyncio.to_thread(
+            semantic_cache.cache.put,
+            cache_partition,
+            message,
+            answer=answer,
+            tools_used=tools_used,
+            as_of=as_of,
+            intent=decision.intent,
+        )
 
     message_id = store.add_message(conv_id, "assistant", answer)
     if calls_log:
         store.log_tool_calls(conv_id, message_id, actor.id, calls_log)
-    log.info("user=%s conv=%s tools=%s", actor.id, conv_id, [c["tool"] for c in calls_log])
-    return Answer(conv_id, answer, list(dict.fromkeys(c["tool"] for c in calls_log)), as_of, latest_action_schema)
+    total_ms = int((time.perf_counter() - req_started) * 1000)
+    _emit_trace(actor=actor, conv_id=conv_id, message_id=message_id, intent=decision.intent, model=model_used,
+                cache_hit=False, blocked_category=None, tokens_in=tokens_in, tokens_out=tokens_out,
+                total_ms=total_ms, llm_ms=llm_ms, tool_ms=tool_ms, tools_used=tools_used,
+                grounding_warnings=out_guard.grounding_warnings)
+    log.info("conv=%s intent=%s cache_hit=False model=%s tokens_in=%d tokens_out=%d latency_ms=%d tools=%s",
+             conv_id, decision.intent, model_used, tokens_in, tokens_out, total_ms, tools_used)
+    return Answer(conv_id, answer, tools_used, as_of, latest_action_schema,
+                  intent=decision.intent, cache_hit=False, message_id=message_id)

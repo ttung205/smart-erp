@@ -73,3 +73,14 @@ KNOWLEDGE_EMBED_MODEL = os.getenv("KNOWLEDGE_EMBED_MODEL", "sentence-transformer
 KNOWLEDGE_MODEL_CACHE = os.getenv("KNOWLEDGE_MODEL_CACHE") or None
 # Đoạn có độ liên quan (cosine) thấp hơn ngưỡng này bị loại: trả "không tìm thấy" thay vì ngữ cảnh lạc đề
 KNOWLEDGE_MIN_SCORE = float(os.getenv("KNOWLEDGE_MIN_SCORE", "0.42"))
+
+# Tầng 07 — Semantic Response Cache (phân vùng theo quyền RBAC & as_of)
+SEMANTIC_CACHE_ENABLED = os.getenv("SEMANTIC_CACHE_ENABLED", "true").lower() in {"1", "true", "yes", "on"}
+SEMANTIC_CACHE_THRESHOLD = float(os.getenv("SEMANTIC_CACHE_THRESHOLD", "0.93"))
+SEMANTIC_CACHE_TTL_SECONDS = int(os.getenv("SEMANTIC_CACHE_TTL_SECONDS", "3600"))
+SEMANTIC_CACHE_MAX_ENTRIES = int(os.getenv("SEMANTIC_CACHE_MAX_ENTRIES", "256"))
+
+# Tầng 08 — Observability (Langfuse Tracing tùy chọn; nếu chưa cấu hình vẫn ghi telemetry nội bộ đầy đủ)
+LANGFUSE_PUBLIC_KEY = os.getenv("LANGFUSE_PUBLIC_KEY", "")
+LANGFUSE_SECRET_KEY = os.getenv("LANGFUSE_SECRET_KEY", "")
+LANGFUSE_HOST = os.getenv("LANGFUSE_HOST", "https://cloud.langfuse.com")

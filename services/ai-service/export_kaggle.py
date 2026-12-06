@@ -8,7 +8,8 @@ from pathlib import Path
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-from app import config, warehouse
+from app import config
+from app.infrastructure import warehouse
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT_DIR = ROOT / "kaggle_dataset"
