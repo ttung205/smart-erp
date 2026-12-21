@@ -44,11 +44,30 @@ CUSTOMER_PREFIX = {"Retail": "RE", "Dealer": "DE", "Distributor": "DI", "Project
 
 # Sức mua mỗi tháng (VND, trước VAT): trung vị và độ phân tán lognormal.
 # Doanh thu năm mục tiêu ≈ 200 tỷ: đại lý ~55%, NPP ~30%, dự án ~12%, khách lẻ ~3%.
+# Độ phân tán (sigma) lấy từ hồ sơ hành vi công ty B2B thật: top 1% khách chiếm ~61% doanh thu, top 20% ~96%.
+# Trung vị đã hạ để tổng doanh thu giữ nguyên (trung bình lognormal = trung vị × e^(sigma²/2)).
 MONTHLY_BUDGET = {
-    "Dealer": (15_000_000, 0.9),
-    "Distributor": (240_000_000, 0.6),
+    "Dealer": (1_000_000, 2.5),
+    "Distributor": (66_000_000, 1.7),
 }
-ORDER_INTERVAL_DAYS = {"Dealer": (7, 30), "Distributor": (10, 20)}
+# Khoảng cách giữa hai đơn của cùng một khách (ngày): khách lớn mua dày, khách nhỏ thưa.
+ORDER_INTERVAL_DAYS = {"Dealer": (3, 75), "Distributor": (4, 20)}
+# --- Hành vi mua học từ hồ sơ công ty B2B thật (build_profile.py, đo bằng compare_profile.py) ----------
+GAP_SIGMA = 0.8                   # khoảng cách giữa hai đơn lệch phải: nhiều đơn dồn dập, thỉnh thoảng nghỉ lâu
+ORDER_VALUE_SIGMA = 1.3           # giá trị mỗi đơn dao động quanh sức mua của khách (đã bù để giữ trung bình)
+ONE_OFF_DEALER_SHARE = 0.45       # khách chỉ mua đúng 1 đơn rồi không quay lại (thật: ~40% khách chỉ có 1 đơn)
+# Số dòng mỗi đơn (đại lý, NPP); khoá 20 = "20 dòng trở lên".
+LINES_PER_ORDER_SHARE = {1: 0.546, 2: 0.194, 3: 0.088, 4: 0.051, 5: 0.033, 6: 0.023, 7: 0.014, 8: 0.010,
+                         9: 0.008, 10: 0.006, 12: 0.006, 15: 0.005, 20: 0.016}
+B2B_QUOTE_SHARE = 0.5             # ~50% đơn có báo giá trước
+# Độ trễ báo giá → đơn (ngày): trung vị 0, p75 5, p90 23. (khoảng ngày, xác suất)
+QUOTE_LEAD_BUCKETS = [((0, 0), 0.57), ((1, 5), 0.21), ((6, 23), 0.13), ((24, 60), 0.09)]
+# Báo giá được duyệt nhưng khách không đặt (thật: chỉ ~64% báo giá duyệt thành đơn → 0.56 báo giá hụt trên mỗi đơn có báo giá)
+LOST_QUOTES_PER_QUOTED_ORDER = {"Dealer": 0.6, "Distributor": 0.4}
+# Dòng báo giá đã duyệt mà quá ngần ấy ngày vẫn chưa thành đơn thì tự chuyển WIN/PENDING → LOST
+QUOTE_LINE_LOST_AFTER_DAYS = 60
+SATURDAY_ORDER_KEEP = 0.45        # đơn B2B rơi vào thứ 7 chỉ giữ ~45%, còn lại dời sang thứ 2 (thật: 0.08 vs 0.18)
+
 PROJECT_ORDERS_PER_YEAR = (1, 4)
 PROJECT_ORDER_VALUE = (125_000_000, 0.8)      # trung vị, sigma
 RETAIL_ORDERS_PER_DAY = 2.2

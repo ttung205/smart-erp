@@ -233,7 +233,9 @@ class Writer:
                     "quantity": l.qty, "discount_percent": l.discount, "selling_price": l.price,
                     "vat_percent": l.vat, "lead_time": "Có sẵn", "subtotal": l.subtotal,
                     "won_quantity": ordered.get(l.product.id, 0),
-                    "status": "WIN" if l.product.id in ordered else "PENDING",
+                    "status": ("WIN" if l.product.id in ordered else
+                               "LOST" if q.approved_at and (C.END_DATE - q.day).days >= C.QUOTE_LINE_LOST_AFTER_DAYS
+                               else "PENDING"),
                     "product_id": l.product.id, "gross_price": l.gross_price, **product_snapshot(l.product),
                     "created_at": lts(q.created_at), "updated_at": lts(updated)})
 

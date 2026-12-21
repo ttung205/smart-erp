@@ -190,6 +190,8 @@ class Simulation:
             return []
         cats, cw = zip(*weights.items())
         chosen: dict[int, Line] = {}
+        if customer.type in ("Dealer", "Distributor"):
+            return self.build_b2b_lines(customer, d, value_target, max_lines, cats, cw)
         total, attempts = 0.0, 0
         while total < value_target and len(chosen) < max_lines and attempts < max_lines * 4:
             attempts += 1
@@ -205,6 +207,26 @@ class Simulation:
             else:
                 chosen[product.id] = Line(0, product, qty, product.gross_price, discount, price, product.vat)
             total += qty * price
+        return list(chosen.values())
+
+    def build_b2b_lines(self, customer: Customer, d: date, value_target: float, n_lines: int, cats, cw) -> list[Line]:
+        """Đơn đại lý/NPP: số dòng theo phân phối thật, giá trị chia ngẫu nhiên cho các dòng."""
+        shares = [self.rng.uniform(0.4, 1.6) for _ in range(n_lines)]
+        scale = value_target / sum(shares)
+        chosen: dict[int, Line] = {}
+        for share in shares:
+            product = None
+            for _ in range(4):
+                product = self.pick_product(self.rng.choices(cats, weights=cw)[0], d)
+                if product and product.id not in chosen:
+                    break
+                product = None
+            if not product:
+                continue
+            discount = customer.discount + self.rng.choice([0, 0, 0, 1, 2])
+            price = self.unit_price(product, discount)
+            chosen[product.id] = Line(0, product, self.round_qty(share * scale / price, product), product.gross_price,
+                                      discount, price, product.vat)
         return list(chosen.values())
 
     # ----------------------------------------------------------- availability
@@ -446,14 +468,50 @@ class Simulation:
                     self.place_order(c, d, value, 6, with_quote=True, quote_lead_days=self.rng.randint(5, 20))
             elif c.next_order and c.next_order <= d:
                 value = c.budget * c.interval / 30 * self.season_multiplier(c, d) * self.tet_factor(d)
-                value *= self.rng.lognormvariate(0, 0.25)
-                max_lines = 25 if c.type == "Distributor" else 12
-                with_quote = self.rng.random() < (0.5 if c.type == "Distributor" else 0.15)
-                self.place_order(c, d, value, max_lines, with_quote, self.rng.randint(1, 5))
-                gap = max(3, round(c.interval * self.rng.uniform(0.7, 1.3) / max(0.6, self.tet_factor(d))))
-                c.next_order = d + timedelta(days=gap)
+                value *= self.rng.lognormvariate(-C.ORDER_VALUE_SIGMA ** 2 / 2, C.ORDER_VALUE_SIGMA)
+                with_quote = self.rng.random() < C.B2B_QUOTE_SHARE
+                self.place_order(c, d, value, self.sample_lines_per_order(), with_quote, self.sample_quote_lead())
+                if with_quote and self.rng.random() < C.LOST_QUOTES_PER_QUOTED_ORDER.get(c.type, 0):
+                    self.lost_regular_quote(c, d, value)
+                gap = max(1, round(c.interval * self.rng.lognormvariate(-C.GAP_SIGMA ** 2 / 2, C.GAP_SIGMA)
+                                   / max(0.6, self.tet_factor(d))))
+                c.next_order = self.align_order_day(d + timedelta(days=gap))
             if c.next_pay and c.next_pay <= d:
                 self.payment_run(c)
+
+    def sample_lines_per_order(self) -> int:
+        keys = list(C.LINES_PER_ORDER_SHARE)
+        k = self.rng.choices(keys, weights=[C.LINES_PER_ORDER_SHARE[x] for x in keys])[0]
+        if k == 20:
+            return self.rng.randint(20, 30)
+        prev = max([x for x in keys if x < k], default=0)
+        return self.rng.randint(prev + 1, k) if k > 10 else k
+
+    def sample_quote_lead(self) -> int:
+        (lo, hi), _ = self.rng.choices(C.QUOTE_LEAD_BUCKETS, weights=[w for _, w in C.QUOTE_LEAD_BUCKETS])[0]
+        return self.rng.randint(lo, hi)
+
+    def align_order_day(self, d: date) -> date:
+        """Đơn B2B không rơi vào Chủ nhật/ngày lễ; thứ 7 chỉ giữ một phần."""
+        while not is_workday(d) or (d.weekday() == 5 and self.rng.random() > C.SATURDAY_ORDER_KEEP):
+            d += timedelta(days=self.rng.choice([-3, -2, -1, 1, 2, 3]))   # dời quanh ngày đó, không dồn hết sang thứ 2
+        return d
+
+    def lost_regular_quote(self, c: Customer, d: date, order_value: float) -> None:
+        """Báo giá đại lý/NPP không chốt: khách hỏi giá rồi mua nơi khác hoặc không mua nữa."""
+        lines = self.build_lines(c, d, order_value * self.rng.lognormvariate(0, 0.5), self.sample_lines_per_order())
+        if not lines:
+            return
+        for l in lines:
+            l.id = self.n.id("quotation_item")
+        q_day = d
+        while not is_workday(q_day):
+            q_day -= timedelta(days=1)
+        at = self.at(q_day)
+        status = self.rng.choice(["APPROVED"] * 8 + ["REJECTED", "PENDING_APPROVAL"])
+        self.quotations.append(Quotation(self.n.id("quotation"), self.number_for_customer("QT", c, q_day), c, q_day,
+                                         at, c.salesperson_id, lines, status=status,
+                                         approved_at=self.later(at, 30, 300) if status == "APPROVED" else None))
 
     def lost_quotations(self) -> None:
         """Báo giá dự án/NPP không chốt được (khách mua nơi khác)."""
@@ -723,6 +781,12 @@ class Simulation:
         self._pending_ship: list[Order] = []
         self.estimate_rates()
         self.opening_stock()
+        for c in self.md.b2b_customers:      # đơn đầu tiên cũng không rơi vào Chủ nhật/ngày lễ
+            if c.next_order:
+                one_off = c.active_until == c.next_order
+                c.next_order = self.align_order_day(c.next_order)
+                if one_off:
+                    c.active_until = c.next_order
         d = C.START_DATE
         while d <= C.END_DATE:
             self.today = d

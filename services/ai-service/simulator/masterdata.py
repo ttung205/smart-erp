@@ -329,7 +329,12 @@ class MasterData:
             c.interval = round(hi - (hi - lo) * size_rank * r.uniform(0.6, 1.0))
             first = max(C.START_DATE, c.since.date())
             c.next_order = first + timedelta(days=r.randint(0, c.interval))
-            if c.type == "Dealer" and r.random() < 0.05:
+            if c.type == "Dealer" and r.random() < C.ONE_OFF_DEALER_SHARE:
+                # khách mua một lần: đặt đúng một đơn ở thời điểm ngẫu nhiên rồi thôi
+                span = max(1, (C.END_DATE - first).days)
+                c.next_order = first + timedelta(days=r.randint(0, span))
+                c.active_until = c.next_order
+            elif c.type == "Dealer" and r.random() < 0.05:
                 c.active_until = date(2026, 1, 1) + timedelta(days=r.randint(0, 240))
         if c.type == "Project / Business":
             first = max(C.START_DATE, c.since.date())
@@ -350,7 +355,7 @@ class MasterData:
         c.late_payer = r.random() < C.LATE_PAYER_RATIO
         c.pay_cycle = r.choice([7, 10, 15, 15, 30])
         c.next_pay = max(C.START_DATE, c.since.date()) + timedelta(days=c.pay_cycle)
-        c.terms_days = {"Dealer": r.choice([15, 30, 30, 30, 45]), "Distributor": r.choice([30, 45, 45, 60]),
+        c.terms_days = {"Dealer": r.choice([15, 30, 30, 30, 30, 30, 30, 45]), "Distributor": r.choice([30, 45, 45, 60]),
                         "Project / Business": r.choice([30, 45, 60, 60, 90])}.get(c.type, c.terms_days)
 
     def new_retail_customer(self, at: datetime) -> Customer:
