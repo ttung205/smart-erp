@@ -35,6 +35,9 @@ GROQ_FALLBACK_MODELS = [m.strip() for m in os.getenv("GROQ_FALLBACK_MODELS", "op
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "60"))
 MAX_TOOL_ROUNDS = int(os.getenv("MAX_TOOL_ROUNDS", "6"))
 HISTORY_MESSAGES = int(os.getenv("HISTORY_MESSAGES", "8"))
+# Model local đã fine-tune thuộc lòng cách dùng tool nên không cần đoạn hướng dẫn từng tool trong system prompt:
+# bật "compact" để rút prompt từ ~3,5k xuống ~0,5k token (suy luận trên CPU nhanh hơn nhiều).
+PROMPT_STYLE = os.getenv("AI_PROMPT_STYLE", "full").lower()
 
 # JWT do identity-service cấp (HS256, secret dùng chung với các service)
 JWT_SECRET = os.getenv("JWT_SECRET", "")
