@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import importlib
 import json
 import os
 import re
@@ -25,6 +26,7 @@ ap.add_argument("--label", required=True, help="tên lần chạy, dùng đặt 
 ap.add_argument("--model", default=None, help="mặc định: model của ai-service (Groq)")
 ap.add_argument("--base-url", default=None)
 ap.add_argument("--timeout", type=int, default=120)
+ap.add_argument("--questions", default="bench.questions", help="module chứa bộ câu hỏi Q, vd bench.questions_moi")
 ap.add_argument("--only", default=None, help="chỉ chạy nhóm hoặc id, vd: ban_hang hoặc S1,S2")
 ap.add_argument("--out", default="/tmp/bench_out")
 ap.add_argument("--sleep", type=float, default=0, help="nghỉ giữa các câu (giây), tránh giới hạn TPM của Groq")
@@ -43,12 +45,14 @@ if args.model:
 from app.application import agent                      # noqa: E402
 from app.domain.models import Actor                    # noqa: E402
 from bench.grading import grade, ungrounded                        # noqa: E402
-from bench.questions import Q                          # noqa: E402
+Q = importlib.import_module(args.questions).Q         # noqa: E402
 
 ACTORS = {
     "admin": Actor(999001, "Bench Admin", "bench.admin@erp.local", ["SUPER_ADMIN"], set()),
     "sale": Actor(999002, "Bench Sale", "bench.sale@erp.local", ["SALE"],
                   {"ai.use", "order.view", "report.view", "customer.view", "catalog.view"}),
+    "sale_khong_bao_cao": Actor(999003, "Bench Sale 2", "bench.sale2@erp.local", ["SALE"],
+                                {"ai.use", "customer.view", "catalog.view"}),
 }
 
 calls: list[tuple[str, dict, dict]] = []
