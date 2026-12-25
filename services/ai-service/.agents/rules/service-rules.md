@@ -33,10 +33,10 @@ Quy tắc chung:
 | 01 Model | `app/infrastructure/llm.py` | Groq Cloud + Fallback 429 + Local LLM (Ollama/vLLM) + usage tokens |
 | 02 System Prompt | `app/application/agent.py` | Dynamic injection `name`, `roles`, `as_of`, `synced_at`, `denied` |
 | 03 RAG | `app/infrastructure/knowledge.py` | ChromaDB in-process + FastEmbed ONNX trên `docs/knowledge/` (4 nhóm) |
-| 04 Tools & MCP | `app/application/tools/` + `app/presentation/mcp_server.py` | 34 tools chia 5 phân hệ ERP + MCP JSON-RPC 2.0 (Tools, Resources, Prompts) |
+| 04 Tools & MCP | `app/application/tools/` + `app/presentation/mcp_server.py` | 49 tools (34 trên kho phân tích chia 5 phân hệ ERP, 15 tra cứu trực tiếp API trong `tools/live.py`) + MCP JSON-RPC 2.0 (Tools, Resources, Prompts) |
 | 05 Phân quyền | `app/presentation/deps.py` + `app/application/tools/registry.py` | JWT HS256, tiền lọc `available_tools`, hậu kiểm `run_tool`, `can_execute` |
 | 06 Guardrails | `app/application/guardrails.py` | Input (chống Prompt Injection/Exfiltration/SQLi) & Output (PII, Citation, Grounding) |
-| 07 Cache + Router | `app/application/router.py` + `app/infrastructure/semantic_cache.py` | Smart Intent Router (`chitchat/rag/copilot/ml/sql`) + Semantic Cache phân vùng RBAC |
+| 07 Cache + Router | `app/application/router.py` + `app/infrastructure/semantic_cache.py` | Smart Intent Router (`chitchat/rag/copilot/ml/sql/live`; câu không khớp từ khóa nào thì không gửi nhóm `live`) + Semantic Cache phân vùng RBAC |
 | 08 Observability | `app/infrastructure/observability.py` + `app/presentation/routers/observability.py` | Langfuse (tùy chọn), `ai_traces`, P50/P95/P99, Feedback Loop (`message_feedback`) |
 
 ## 3. ETL và kho phân tích
@@ -46,6 +46,7 @@ Quy tắc chung:
 
 ## 4. Kiểm thử
 
+- `tests/test_live_tools.py`: tool tra cứu trực tiếp (chuyển tiếp JWT, RBAC, lỗi API, routing).
 - `tests/test_idmap.py`: ánh xạ mã nội bộ.
 - `tests/test_export_etl.py`: ETL qua export API.
 - `tests/test_envelope.py`: chuẩn envelope & correlation ID.
@@ -58,7 +59,9 @@ Quy tắc chung:
 ## 5. Checklist trước khi bàn giao
 
 - [ ] Domain (`app/domain/`) không import FastAPI, pymysql, httpx, chromadb hay pandas.
-- [ ] Tool mới khai báo `permissions` và `TOOL_SCOPE` đúng, chỉ SELECT trên `erp_analytics_db`.
+- [ ] Tool mới khai báo `permissions` và `TOOL_SCOPE` đúng; chỉ SELECT trên `erp_analytics_db`, hoặc (tool live) chỉ GET API bằng JWT người hỏi.
+- [ ] Tool trả dữ liệu riêng theo người phải thuộc `LIVE_TOOL_NAMES` để không vào Semantic Cache.
+- [ ] Tool live mới có từ khóa trong `_INTENT_KEYWORDS["live"]`, nếu không model không nhận được tool đó.
 - [ ] Số liệu tính bằng SQL/Python, không để LLM tính.
 - [ ] Thời gian UTC chuẩn, không dùng `datetime.now()` hay `date.today()`.
 - [ ] Không commit `.env`, `data/*.db`, `scratch/`, `simulator/.backup/`.

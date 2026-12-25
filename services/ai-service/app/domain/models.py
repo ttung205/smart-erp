@@ -22,6 +22,8 @@ class Actor:
     email: str
     roles: list[str] = field(default_factory=list)
     permissions: set[str] = field(default_factory=set)
+    # JWT gốc, chỉ để gọi API service khác đúng quyền người này; không in ra log, không lưu
+    token: str = field(default="", repr=False, compare=False)
 
     @property
     def is_super_admin(self) -> bool:

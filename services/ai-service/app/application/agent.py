@@ -13,14 +13,14 @@ from ..domain.models import Actor
 from ..infrastructure import llm, observability, semantic_cache, store, warehouse
 from ..presentation.envelope import current_correlation_id
 from . import guardrails, router
-from .tools import TOOL_SCOPE, TOOLS, available_tools, run_tool
+from .tools import LIVE_TOOL_NAMES, TOOL_SCOPE, TOOLS, available_tools, run_tool
 
 log = logging.getLogger("ai.agent")
 
 SYSTEM_PROMPT = """Bạn là Trợ lý AI nội bộ của công ty Smart ERP, nhà phân phối thiết bị gia dụng (kho tại Hà Nội; khách hàng gồm đại lý, nhà phân phối cấp 2, khách dự án và khách lẻ trên toàn quốc).
 
 Người đang hỏi: {name} ({roles}).
-Hôm nay: {today}. Dữ liệu ERP có đến ngày {as_of} (đồng bộ lúc {synced_at}). Khi người dùng nói "tháng này", "tuần này", "gần đây" thì tính theo ngày dữ liệu {as_of}, không theo hôm nay.
+Hôm nay: {today}. Dữ liệu ERP có đến ngày {as_of} (đồng bộ lúc {synced_at}). Khi người dùng nói "tháng này", "tuần này", "gần đây" thì tính theo ngày dữ liệu {as_of}, không theo hôm nay. Riêng phép, công, lương, phê duyệt, thông báo và chứng từ tra cứu trực tiếp là dữ liệu hiện thời (tính theo hôm nay).
 
 Quy tắc:
 1. Mọi con số phải lấy từ công cụ. Không bịa số, không tự cộng trừ lại số tiền công cụ đã trả. Muốn so sánh hai kỳ thì gọi compare_sales.
@@ -50,7 +50,7 @@ Thuật ngữ: Dealer = đại lý, Distributor = nhà phân phối, Project / B
 
 COMPACT_PROMPT = """Bạn là Trợ lý AI nội bộ của Smart ERP, nhà phân phối thiết bị gia dụng (kho tại Hà Nội; khách gồm đại lý, nhà phân phối, khách dự án, khách lẻ).
 
-Người hỏi: {name} ({roles}). Hôm nay: {today}. Dữ liệu ERP đến ngày {as_of} (đồng bộ {synced_at}); "tháng này", "gần đây" tính theo ngày {as_of}.
+Người hỏi: {name} ({roles}). Hôm nay: {today}. Dữ liệu ERP đến ngày {as_of} (đồng bộ {synced_at}); "tháng này", "gần đây" tính theo ngày {as_of}. Riêng phép, công, lương, phê duyệt, thông báo và chứng từ tra cứu trực tiếp là dữ liệu hiện thời (tính theo hôm nay).
 
 Quy tắc:
 1. Mọi con số phải lấy từ công cụ, chép đúng như công cụ trả; không bịa, không tự cộng trừ. So sánh hai kỳ thì gọi compare_sales.
@@ -142,7 +142,8 @@ async def ask(actor: Actor, message: str, conversation_id: int | None) -> Answer
     # 3. Tầng 07.1 — Semantic Response Cache (chỉ cho câu hỏi độc lập, phân vùng chặt theo as_of + quyền RBAC)
     permitted_names = [t.name for t in available_tools(actor)]
     cache_partition = f"{as_of or '?'}|{semantic_cache.permission_fingerprint(actor, permitted_names)}"
-    can_use_cache = not history and decision.intent != "copilot"
+    # Câu hỏi nhóm live trả dữ liệu riêng của người hỏi: không đọc, không ghi cache (cache chung theo quyền)
+    can_use_cache = not history and decision.intent != "copilot" and "live" not in decision.intent
     if can_use_cache:
         hit = await asyncio.to_thread(semantic_cache.cache.lookup, cache_partition, message)
         if hit is not None:
@@ -215,7 +216,8 @@ async def ask(actor: Actor, message: str, conversation_id: int | None) -> Answer
     tools_used = list(dict.fromkeys(c["tool"] for c in calls_log))
 
     # Lưu Semantic Cache nếu là câu hỏi độc lập, không sinh Action Card cá nhân hóa và không có cảnh báo số liệu
-    if can_use_cache and latest_action_schema is None and not out_guard.grounding_warnings:
+    if (can_use_cache and latest_action_schema is None and not out_guard.grounding_warnings
+            and not LIVE_TOOL_NAMES.intersection(tools_used)):
         await asyncio.to_thread(
             semantic_cache.cache.put,
             cache_partition,

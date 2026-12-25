@@ -47,6 +47,7 @@ def verify_token(token: str) -> Actor:
         email=claims.get("email", ""),
         roles=list(claims.get("roles") or []),
         permissions=set(claims.get("permissions") or []),
+        token=token,
     )
     bind_log_user(actor.id)
     return actor

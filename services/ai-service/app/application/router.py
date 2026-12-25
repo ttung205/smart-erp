@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 
 from ..domain.models import Actor
-from .tools import Tool, available_tools
+from .tools import LIVE_TOOL_NAMES, Tool, available_tools
 from .tools.common import unaccent
 
 # Định nghĩa tập tool theo từng ý định nghiệp vụ
@@ -20,7 +20,7 @@ TOOL_GROUPS: dict[str, set[str]] = {
     "copilot": {
         "procurement_fast_order", "instant_quote_check", "create_sales_order_nlp",
         "suggest_restock_plan", "inter_warehouse_transfer_plan", "suggest_accessory_bundle",
-        "product_info", "customer_info", "supplier_info",
+        "product_info", "customer_info", "supplier_info", "quotation_list",
     },
     "ml": {
         "demand_forecast", "rfm_customer_segmentation", "credit_risk_radar",
@@ -35,6 +35,8 @@ TOOL_GROUPS: dict[str, set[str]] = {
         "supplier_scorecard_evaluate", "resolve_matching_discrepancy", "cycle_count_dispatcher",
         "credit_risk_precheck", "ledger_subledger_reconcile",
     },
+    # Tra cứu trực tiếp API service: việc của tôi và chứng từ
+    "live": set(LIVE_TOOL_NAMES),
 }
 
 _CHITCHAT_PATTERNS = [
@@ -67,6 +69,14 @@ _INTENT_KEYWORDS: dict[str, tuple[str, ...]] = {
         "qua han", "don hang", "don ban", "don mua", "nha cung cap", "ncc", "giao tre",
         "bien dong gia", "ppv", "khach hang", "dai ly", "top ", "san pham", "xu huong",
         "scorecard", "sla", "doi soat", "sai lech", "kiem ke", "tham dinh tin dung", "so cai",
+    ),
+    "live": (
+        "cho duyet", "can duyet", "toi duyet", "nghi phep", "ngay phep", "don phep", "phep nam", "con bao nhieu phep",
+        "nghi le", "lich nghi", "cham cong", "di muon", "di tre", "tang ca", "luong cua toi", "phieu luong",
+        "luong thang", "thuc linh", "thong bao", "giao hang", "phieu giao", "hoa don", "tra lai",
+        "tra hang", "so quy", "quy tien mat", "so ngan hang", "tien gui", "phieu thu", "phieu chi",
+        "de nghi mua", "phieu nhap", "hoi hang", "danh sach kho", "nhung kho nao", "giu cho", "nhan vien",
+        "phong ban", "email cua", "truong phong", "lich su gia", "doi gia",
     ),
 }
 
@@ -113,12 +123,14 @@ def route(actor: Actor, message: str, *, has_history: bool = False) -> RouteDeci
     ]
 
     if not matched_intents:
-        return RouteDecision(intent="general", tools=permitted)
+        # Không khớp từ khóa nào: không gửi nhóm live, để prompt đủ chỗ trong ngữ cảnh model local
+        return RouteDecision(intent="general", tools=[t for t in permitted if t.name not in LIVE_TOOL_NAMES])
 
     # Các ý định chuyên biệt (rag, copilot, ml) ưu tiên hơn từ khóa danh từ chung của nhóm sql
     # (ví dụ: "dự báo doanh số" -> ml, "báo giá cho đại lý" -> copilot, "quy trình hủy đơn bán" -> rag)
+    # Riêng "live" không lấn át "sql": "doanh thu theo hóa đơn" cần cả hai nhóm
     specific = [i for i in matched_intents if i != "sql"]
-    if len(specific) == 1:
+    if len(specific) == 1 and (specific[0] != "live" or len(matched_intents) == 1):
         intent = specific[0]
         subset = [t for t in permitted if t.name in TOOL_GROUPS[intent]]
         return RouteDecision(intent=intent, tools=subset or permitted)

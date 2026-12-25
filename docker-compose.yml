@@ -729,6 +729,8 @@ services:
       INVENTORY_SERVICE_URL: http://inventory-service:8004
       SALES_SERVICE_URL: http://sales-service:8005
       FINANCE_SERVICE_URL: http://finance-service:8008
+      EOFFICE_SERVICE_URL: http://eoffice-service:8007
+      NOTIFICATION_SERVICE_URL: http://notification-service:8006
       # RAG: tài liệu nội bộ mount chỉ đọc; index dựng lại trong bộ nhớ khi tài liệu đổi
       KNOWLEDGE_DIR: /knowledge
     volumes:

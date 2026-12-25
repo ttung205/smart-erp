@@ -10,10 +10,14 @@ from typing import Callable
 from ...domain.models import Actor
 from ...infrastructure import db as database
 from ...infrastructure import knowledge
+from ...infrastructure.live_client import LiveError
 from .common import DATE_PROPS, FILTER_PROPS, GROUP_EXPR, SALES_PERMS, _open_connections
 from .executive import demand_forecast, eoffice_doc_summarizer_dispatch, executive_root_cause_bi, search_company_policy
 from .finance import (cash_flow_forecast_30d, credit_risk_precheck, credit_risk_radar, ledger_subledger_reconcile,
                       receivables_report, suggest_credit_action)
+from .live import (approvals_inbox, attendance_info, cash_bank_book, delivery_list, leave_info, my_notifications,
+                   payslip_info, product_price_history, purchase_document_list, quotation_list, sales_invoice_list,
+                   sales_return_list, staff_directory, stock_reservations, warehouse_list)
 from .inventory import (cycle_count_dispatcher, inter_warehouse_transfer_plan, inventory_status,
                         slow_moving_deadstock_radar, stock_card_trace, warehouse_slotting_rebalance)
 from .procurement import (procurement_fast_order, purchase_price_variance_alert, purchase_report,
@@ -253,6 +257,77 @@ TOOL_SCOPE = {
     "suggest_churn_retention": "kế hoạch giữ chân khách hàng rời bỏ",
     "suggest_credit_action": "xử lý thu hồi nợ và rủi ro tín dụng",
 }
+# Tool đọc thẳng API của service theo đúng người hỏi (dữ liệu cá nhân/tức thời): câu trả lời không được đưa vào
+# Semantic Cache vì cache phân vùng theo quyền chứ không theo người.
+_STR, _INT = {"type": "string"}, {"type": "integer"}
+_SELF = ("ai.use",)  # ai dùng được trợ lý đều xem được việc của chính mình
+_PERIOD = {"start_date": {"type": "string", "description": "YYYY-MM-DD"},
+           "end_date": {"type": "string", "description": "YYYY-MM-DD"}}
+_MONTH = {"type": "string", "description": "YYYY-MM"}
+_SEARCH = {"type": "string", "description": "Code, name or number to look for"}
+
+
+def _enum(*values: str) -> dict:
+    return {"type": "string", "enum": list(values)}
+
+
+LIVE_TOOLS: list[Tool] = [
+    Tool("approvals_inbox", "Documents waiting for MY approval (leave, attendance, purchase/payment requests).",
+         obj({"status": _enum("PENDING", "ALL"), "limit": _INT}), _SELF, approvals_inbox),
+    Tool("leave_info", "MY leave balance, leave requests, public holidays, or the team leave calendar.",
+         obj({"what": _enum("balance", "requests", "holidays", "calendar"), "scope": _enum("mine", "team", "all"),
+              "status": _enum("DRAFT", "PENDING", "APPROVED", "REJECTED", "RETURNED", "CANCELLED"),
+              "year": _INT, "month": _MONTH, "limit": _INT}, ["what"]), _SELF, leave_info),
+    Tool("attendance_info", "MY timekeeping for a month: work days, late, absent, overtime.",
+         obj({"month": _MONTH}), _SELF, attendance_info),
+    Tool("payslip_info", "MY approved payslips (salary, allowance, tax, insurance, net pay).",
+         obj({"month": _MONTH, "limit": _INT}), _SELF, payslip_info),
+    Tool("my_notifications", "MY latest system notifications.",
+         obj({"unread_only": {"type": "boolean"}, "limit": _INT}), _SELF, my_notifications),
+    Tool("delivery_list", "Delivery requests and their status. Search by request number, order number or customer.",
+         obj({"search": _SEARCH, "status": _STR, **_PERIOD, "limit": _INT}),
+         ("delivery.view", "delivery.manage"), delivery_list),
+    Tool("quotation_list", "Look up existing quotations and their status (not for making a new quote).",
+         obj({"search": _SEARCH, "status": _STR, **_PERIOD, "limit": _INT}),
+         ("quotation.view", "quotation.manage"), quotation_list),
+    Tool("sales_invoice_list", "Sales invoices (kind=sales), issued VAT invoices (vat), or goods shipped but not "
+         "yet VAT-invoiced (unbilled).",
+         obj({"kind": _enum("sales", "vat", "unbilled"), "search": _SEARCH, **_PERIOD, "limit": _INT}),
+         ("invoice.view", "invoice.manage"), sales_invoice_list),
+    Tool("sales_return_list", "Customer return requests (kind=request) or posted sales returns (return).",
+         obj({"kind": _enum("request", "return"), "search": _SEARCH, "status": _STR, "limit": _INT}),
+         ("sale_return.view", "sale_return.manage"), sales_return_list),
+    Tool("cash_bank_book", "Cash book, bank book (receipts, payments, balance) or finance vouchers.",
+         obj({"book": _enum("cash", "bank", "voucher"), "search": _SEARCH, **_PERIOD, "limit": _INT}),
+         ("finance.view", "finance.manage"), cash_bank_book),
+    Tool("purchase_document_list", "Purchase requisitions, purchase returns, supplier invoices, goods receipts or "
+         "item price inquiries (not purchase orders).",
+         obj({"kind": _enum("requisition", "return", "invoice", "receipt", "inquiry"), "search": _SEARCH,
+              "status": _STR, **_PERIOD, "limit": _INT}, ["kind"]),
+         ("purchase.view", "purchase.manage"), purchase_document_list),
+    Tool("warehouse_list", "List of warehouses with location and total stock.", obj({}),
+         ("inventory.view", "inventory.manage"), warehouse_list),
+    Tool("stock_reservations", "Why stock is reserved: reservations of a product (sku) or of a document.",
+         obj({"sku": _STR, "document_number": _STR, "limit": _INT}),
+         ("inventory.view", "inventory.manage"), stock_reservations),
+    Tool("staff_directory", "Find employees (email, department, manager, role) or list departments.",
+         obj({"what": _enum("staff", "departments"), "search": _SEARCH, "department": _STR, "limit": _INT}),
+         _SELF, staff_directory),
+    Tool("product_price_history", "History of price changes of one product.",
+         obj({"sku": _STR, "limit": _INT}, ["sku"]), _SELF, product_price_history),
+]
+TOOLS.extend(LIVE_TOOLS)
+LIVE_TOOL_NAMES = frozenset(t.name for t in LIVE_TOOLS)
+TOOL_SCOPE.update({
+    "delivery_list": "giao hàng", "quotation_list": "danh sách báo giá", "sales_invoice_list": "hóa đơn bán & VAT",
+    "sales_return_list": "hàng bán trả lại", "cash_bank_book": "sổ quỹ, ngân hàng & chứng từ",
+    "purchase_document_list": "chứng từ mua hàng", "warehouse_list": "danh sách kho",
+    "stock_reservations": "giữ chỗ tồn kho",
+    "approvals_inbox": "việc chờ tôi duyệt", "leave_info": "nghỉ phép", "attendance_info": "chấm công",
+    "payslip_info": "phiếu lương của tôi", "my_notifications": "thông báo", "staff_directory": "danh bạ nhân viên",
+    "product_price_history": "lịch sử giá sản phẩm",
+})
+
 TOOL_BY_NAME = {t.name: t for t in TOOLS}
 
 
@@ -281,3 +356,5 @@ def _run_tool(actor: Actor, name: str, args: dict) -> dict:
         return tool.handler(actor, args or {})
     except (ValueError, KeyError) as exc:
         return {"loi": f"Tham số không hợp lệ: {exc}"}
+    except LiveError as exc:
+        return {"loi": str(exc)}

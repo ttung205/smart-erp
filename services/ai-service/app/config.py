@@ -64,7 +64,11 @@ SERVICE_URLS = {
     "inventory": os.getenv("INVENTORY_SERVICE_URL", "").rstrip("/"),
     "purchase": os.getenv("PURCHASE_SERVICE_URL", "").rstrip("/"),
     "finance": os.getenv("FINANCE_SERVICE_URL", "").rstrip("/"),
+    "eoffice": os.getenv("EOFFICE_SERVICE_URL", "").rstrip("/"),
+    "notification": os.getenv("NOTIFICATION_SERVICE_URL", "").rstrip("/"),
 }
+# Tool tra cứu trực tiếp API service (bằng JWT của người hỏi)
+LIVE_API_TIMEOUT_SECONDS = float(os.getenv("LIVE_API_TIMEOUT_SECONDS", "8"))
 INTERNAL_SERVICE_KEY = os.getenv("INTERNAL_SERVICE_KEY", "")
 EXPORT_TIMEOUT_SECONDS = float(os.getenv("EXPORT_TIMEOUT_SECONDS", "5"))
 EXPORT_PAGE_SIZE = int(os.getenv("EXPORT_PAGE_SIZE", "1000"))

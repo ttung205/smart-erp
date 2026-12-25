@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 from app.application import agent, guardrails, router
+from app.application.tools import LIVE_TOOL_NAMES, available_tools
 from app.domain.models import Actor
 from app.infrastructure import llm, semantic_cache
 from app.infrastructure.semantic_cache import SemanticResponseCache, permission_fingerprint
@@ -142,7 +143,11 @@ class SmartIntentRouterTests(unittest.TestCase):
 
     def test_router_never_exceeds_actor_rbac(self):
         dec = router.route(self.tech, "Doanh thu tháng 9 theo ngành hàng")
-        self.assertEqual({t.name for t in dec.tools}, {"search_company_policy", "eoffice_doc_summarizer_dispatch"})
+        # Người chỉ có ai.use: tài liệu nội bộ và các tool "việc của tôi", không có số liệu kinh doanh
+        self.assertEqual({t.name for t in dec.tools} - LIVE_TOOL_NAMES,
+                         {"search_company_policy", "eoffice_doc_summarizer_dispatch"})
+        self.assertLessEqual({t.name for t in dec.tools}, {t.name for t in available_tools(self.tech)})
+        self.assertNotIn("sales_invoice_list", {t.name for t in dec.tools})
 
 
 class SemanticCacheTests(unittest.TestCase):
