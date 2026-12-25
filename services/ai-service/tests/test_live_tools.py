@@ -57,7 +57,7 @@ class LiveToolTests(unittest.TestCase):
         with mock.patch.object(live_client.httpx, "get", side_effect=reply(200, body)):
             result = run_tool(actor("finance.view"), "cash_bank_book", {"start_date": "2026-11-02"})
         self.assertEqual((result["so_du_dau_ky"], result["tong_thu"], result["tong_chi"], result["so_du_cuoi_ky"]),
-                         (100, 50, 30, 120))
+                         ("100 đ", "50 đ", "30 đ", "120 đ"))
         self.assertEqual(result["giao_dich_moi_nhat"][0]["voucher_number"], "PT-03")
 
     def test_local_filter_reports_its_scope(self):
@@ -77,6 +77,14 @@ class LiveToolTests(unittest.TestCase):
         general = router.route(actor("inventory.view"), "Hàng nào sắp hết")
         self.assertFalse({t.name for t in general.tools} & LIVE_TOOL_NAMES)
         self.assertLessEqual(LIVE_TOOL_NAMES, set(TOOL_BY_NAME))
+
+    def test_live_keywords_do_not_steal_analytics_or_policy_questions(self):
+        admin = Actor(id=1, name="Admin", email="a@erp.local", roles=["SUPER_ADMIN"])
+        for question, needed in (("Bên cung cấp nào giao hàng chậm nhiều lần nhất?", "purchase_report"),
+                                 ("Mỗi nhân viên kinh doanh bán được bao nhiêu quý 3?", "sales_report"),
+                                 ("Khách muốn trả lại hàng thì xử lý thế nào?", "search_company_policy"),
+                                 ("Công ty có hỗ trợ tiền gửi xe cho nhân viên không?", "search_company_policy")):
+            self.assertIn(needed, {t.name for t in router.route(admin, question).tools}, question)
 
 
 if __name__ == "__main__":

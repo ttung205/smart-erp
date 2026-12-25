@@ -36,7 +36,8 @@ TOOL_GROUPS: dict[str, set[str]] = {
         "credit_risk_precheck", "ledger_subledger_reconcile",
     },
     # Tra cứu trực tiếp API service: việc của tôi và chứng từ
-    "live": set(LIVE_TOOL_NAMES),
+    # kèm tra tài liệu: từ khóa live hay trùng câu hỏi quy trình ("khách muốn trả lại hàng thì xử lý thế nào")
+    "live": {*LIVE_TOOL_NAMES, "search_company_policy"},
 }
 
 _CHITCHAT_PATTERNS = [
@@ -73,10 +74,18 @@ _INTENT_KEYWORDS: dict[str, tuple[str, ...]] = {
     "live": (
         "cho duyet", "can duyet", "toi duyet", "nghi phep", "ngay phep", "don phep", "phep nam", "con bao nhieu phep",
         "nghi le", "lich nghi", "cham cong", "di muon", "di tre", "tang ca", "luong cua toi", "phieu luong",
-        "luong thang", "thuc linh", "thong bao", "giao hang", "phieu giao", "hoa don", "tra lai",
-        "tra hang", "so quy", "quy tien mat", "so ngan hang", "tien gui", "phieu thu", "phieu chi",
-        "de nghi mua", "phieu nhap", "hoi hang", "danh sach kho", "nhung kho nao", "giu cho", "nhan vien",
+        "luong thang", "thuc linh", "thong bao", "phieu giao", "yeu cau giao", "trang thai giao", "giao hang cho", "giao hang chua",
+        "giao hang den", "giao hang the nao", "cho giao hang", "kiem tra giao hang", "tinh hinh giao hang", "hoa don", "tra lai",
+        "tra hang", "so quy", "quy tien mat", "so ngan hang", "tien gui ngan hang", "so tien gui", "phieu thu", "phieu chi",
+        "de nghi mua", "phieu nhap", "hoi hang", "danh sach kho", "nhung kho nao", "giu cho", "nhan vien phong", "tim nhan vien", "bao nhieu nhan vien", "danh sach nhan vien",
         "phong ban", "email cua", "truong phong", "lich su gia", "doi gia",
+        "quy phep", "dang ky nghi", "le quoc khanh", "phe duyet", "da duyet", "dang duyet", "chua duyet",
+        "bang cong", "vang bao nhieu", "bao nhieu cong", "bao nhieu luong", "thue cua", "khach tra",
+        "chung tu pt", "chung tu bt", "chung tu pc", "tra cuu chung tu", "chung tu lien quan", "phieu nhan hang",
+        "may kho?", "cac kho hien", "thong tin cac kho", "kho dang hoat dong", "kho nao duoc", "giu hang",
+        "thuoc phong", "lien he cua", "thay doi ra sao", "tang gia",
+        "cong thang", "bao hiem va thue", "thuc nhan", "luong thuc", "phieu bt-", "phieu pt-", "phieu pc-", "thu chi",
+        "gom nhung ai",
     ),
 }
 

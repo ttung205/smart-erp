@@ -45,7 +45,8 @@ if args.model:
 from app.application import agent                      # noqa: E402
 from app.domain.models import Actor                    # noqa: E402
 from bench.grading import grade, ungrounded                        # noqa: E402
-Q = importlib.import_module(args.questions).Q         # noqa: E402
+MODULE = importlib.import_module(args.questions)
+Q = MODULE.Q
 
 ACTORS = {
     "admin": Actor(999001, "Bench Admin", "bench.admin@erp.local", ["SUPER_ADMIN"], set()),
@@ -66,6 +67,8 @@ def _recording_run_tool(actor, name, tool_args):
 
 
 agent.run_tool = _recording_run_tool
+if hasattr(MODULE, "prepare"):          # bộ câu cần token thật (tool tra cứu trực tiếp)
+    MODULE.prepare(ACTORS)
 
 
 async def main() -> None:

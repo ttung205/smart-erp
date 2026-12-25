@@ -26,8 +26,18 @@ def _day(value) -> str | None:
     return text or None
 
 
+_MONEY_FIELDS = frozenset({"total_amount", "grand_total", "subtotal", "vat_total"})
+
+
+def _vnd(value) -> str | None:
+    """Số tiền đúng đến đồng ("48.369.410 đ"): chứng từ và phiếu lương không được làm tròn như báo cáo."""
+    if value in (None, ""):
+        return None
+    return f"{float(value):,.0f} đ".replace(",", ".")
+
+
 def _pick(row: dict, *fields: str) -> dict:
-    return {f: row[f] for f in fields if row.get(f) not in (None, "")}
+    return {f: _vnd(row[f]) if f in _MONEY_FIELDS else row[f] for f in fields if row.get(f) not in (None, "")}
 
 
 def _matches(row: dict, search: str | None, fields: tuple[str, ...]) -> bool:
@@ -145,11 +155,12 @@ def payslip_info(actor: Actor, args: dict) -> dict:
         period = s.get("period") or {}
         ky = f"{period.get('year')}-{int(period.get('month') or 0):02d}"
         if not month or ky == month:
-            rows.append({"ky_luong": ky, "luong_co_ban": s.get("base_salary"), "tong_thu_nhap": s.get("gross_income"),
-                         "phu_cap": s.get("allowance_amount"), "tien_tang_ca": s.get("ot_amount"),
-                         "thuong": s.get("bonus_amount"), "bao_hiem": s.get("insurance_amount"),
-                         "thue_tncn": s.get("pit_amount"), "phat": s.get("penalty_amount"),
-                         "khau_tru_khac": s.get("deduction_amount"), "thuc_linh": s.get("net_pay"),
+            rows.append({"ky_luong": ky, "luong_co_ban": _vnd(s.get("base_salary")),
+                         "tong_thu_nhap": _vnd(s.get("gross_income")), "phu_cap": _vnd(s.get("allowance_amount")),
+                         "tien_tang_ca": _vnd(s.get("ot_amount")), "thuong": _vnd(s.get("bonus_amount")),
+                         "bao_hiem": _vnd(s.get("insurance_amount")), "thue_tncn": _vnd(s.get("pit_amount")),
+                         "phat": _vnd(s.get("penalty_amount")), "khau_tru_khac": _vnd(s.get("deduction_amount")),
+                         "thuc_linh": _vnd(s.get("net_pay")),
                          "ngay_cong_tinh_luong": s.get("paid_days"), "ngay_cong_chuan": s.get("standard_days")})
     if not rows:
         return {"thong_bao": "Không có phiếu lương đã duyệt cho kỳ này"}
@@ -271,18 +282,20 @@ def cash_bank_book(actor: Actor, args: dict) -> dict:
     matched = [r for r in period if _matches(r, search, ("voucher_number", "party_name", "description"))]
     out = {"so": "sổ quỹ tiền mặt" if book == "cash" else "sổ tiền gửi ngân hàng",
            "ghi_chu_pham_vi": "Quỹ/tài khoản đang hoạt động đầu tiên, chỉ chứng từ đã ghi sổ",
-           "tong_thu": sum(float(r.get("receipt") or 0) for r in matched),
-           "tong_chi": sum(float(r.get("payment") or 0) for r in matched),
+           "tong_thu": _vnd(sum(float(r.get("receipt") or 0) for r in matched)),
+           "tong_chi": _vnd(sum(float(r.get("payment") or 0) for r in matched)),
            "so_chung_tu": len(matched),
            "giao_dich_moi_nhat": [{**_pick(r, "voucher_number", "party_name", "description"),
-                                   "thu": r.get("receipt"), "chi": r.get("payment"), "so_du": r.get("balance"),
+                                   "thu": _vnd(r.get("receipt")), "chi": _vnd(r.get("payment")),
+                                   "so_du": _vnd(r.get("balance")),
                                    "ngay": _day(r.get("voucher_date"))} for r in reversed(matched[-limit:])]}
     if period:
         first = period[0]
-        out["so_du_dau_ky"] = float(first["balance"]) - float(first.get("receipt") or 0) + float(first.get("payment") or 0)
-        out["so_du_cuoi_ky"] = period[-1]["balance"]
+        out["so_du_dau_ky"] = _vnd(float(first["balance"]) - float(first.get("receipt") or 0)
+                                   + float(first.get("payment") or 0))
+        out["so_du_cuoi_ky"] = _vnd(period[-1]["balance"])
     elif not (start or end):
-        out["so_du_cuoi_ky"] = (body.get("summary") or {}).get("closing_balance")
+        out["so_du_cuoi_ky"] = _vnd((body.get("summary") or {}).get("closing_balance"))
     return out
 
 
@@ -367,7 +380,7 @@ def stock_reservations(actor: Actor, args: dict) -> dict:
 def staff_directory(actor: Actor, args: dict) -> dict:
     if args.get("what") == "departments":
         data = live_client.get(actor, "identity", "/api/departments")["data"]
-        return {"phong_ban": [{**_pick(d, "code", "name"), "truong_phong": d.get("manager_name"), "email_truong_phong": d.get("manager_email"),
+        return {"phong_ban": [{**_pick(d, "code", "name", "manager_name", "manager_email"),
                                "so_nhan_vien": d.get("users_count")} for d in data]}
     limit = _limit(args)
     department = args.get("department")
@@ -384,7 +397,8 @@ def product_price_history(actor: Actor, args: dict) -> dict:
     product = data.get("product") or {}
     histories = data.get("histories") or []
     return {"san_pham": {"sku": product.get("sku"), "ten": product.get("designation"),
-                         "gia_niem_yet_hien_tai": product.get("gross_price")},
+                         "gia_niem_yet_hien_tai": _vnd(product.get("gross_price"))},
             "so_lan_doi_gia": len(histories),
-            "lich_su": [{k: v for k, v in h.items() if k not in ("id", "product_id", "updated_at") and v is not None}
+            "lich_su": [{k: _vnd(v) if k.endswith("_price") else v
+                         for k, v in h.items() if k not in ("id", "product_id", "updated_at") and v is not None}
                         for h in histories[:_limit(args)]]}
